@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = ROOT / 'tests/examples'
@@ -15,10 +16,9 @@ def public():
 
 
 def prepare(source):
-    folder = ROOT / '.work' / 'input'
-    folder.mkdir(parents=True, exist_ok=True)
-    for old in folder.glob('*.in'):
-        old.unlink()
+    # A folder of its own, so that two runs side by side cannot disturb each other.
+    (ROOT / '.work').mkdir(exist_ok=True)
+    folder = Path(tempfile.mkdtemp(prefix='input-', dir=ROOT / '.work'))
     (folder / source.name).write_bytes(source.read_bytes())
     return str(folder)
 
