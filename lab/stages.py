@@ -1,22 +1,56 @@
-"""Cumulative controls for revision 2, with additional isolated experiments."""
+"""Minimum set cover with iterative deepening and projected choices."""
 import os
-
-stage = int(os.getenv('STAGE', '8'))
 
 
 def solve(n, rows):
-    points = [[i for i in range(n) if row >> i & 1] for row in rows]
-    return minimum(n, points)
+    return minimum(n, [[i for i in range(n) if x >> i & 1] for x in rows])
 
 
-def minimum(n, points, limit=0):
-    scores = [0]*n
+stage = int(os.getenv("STAGE", "4"))
+remember = stage >= 2
+skip = stage >= 3
+
+
+def small_cover(n, points):
+    full = (1 << n) - 1
+    raw = [[] for _ in range(n + 1)]
+    width = 0
+    for row in points:
+        x = 0
+        for i in row:
+            x |= 1 << i
+        width = max(width, len(row))
+        for i in row:
+            raw[i + 1].append(full ^ x)
+    if not all(raw[1:]):
+        return -1
+    failed = {}
+
+    def visit(left, d):
+        if left.bit_count() > d * width or failed.get(left, 0) >= d:
+            return False
+        for keep in raw[left.bit_length()]:
+            child = left & keep
+            if not child or (d > 1 and visit(child, d - 1)):
+                return True
+        failed[left] = d
+        return False
+
+    for d in range((n + width - 1) // width, n + 1):
+        if visit(full, d):
+            return d
+
+
+def minimum(n, points):
+    if stage >= 4 and (n <= 16 or (n <= 24 and len(points) <= 24)):
+        return small_cover(n, points)
+    scores = [0] * n
     sizes = []
     for row in points:
         size = len(row)
         sizes.append(size)
         for i in row:
-            scores[i] += size+2 if stage >= 8 else 1000+size
+            scores[i] += size + 2
     if not all(scores):
         return -1
     sizes.sort(reverse=True)
@@ -24,212 +58,223 @@ def minimum(n, points, limit=0):
     if width == n:
         return 1
     caps = [0]
-    for k in sizes:
-        caps.append(caps[-1]+k)
+    for size in sizes:
+        caps.append(caps[-1] + size)
         if caps[-1] >= n:
             break
-    lower = len(caps)-1
-    caps.extend([n]*(n-lower))
-    order = sorted(range(n), key=scores.__getitem__, reverse=True)
-    bits = [0]*n
-    for p,i in enumerate(order):
-        bits[i] = 1 << p
-    full = (1 << n)-1
-    floor = sizes[lower-1]-1
-    if width > sizes[lower-1] and sum(sizes) >= 10*n:
-        floor = max(floor-1, 0)
-    if stage < 2:
-        floor = sizes[min(lower+7,len(sizes)-1)]
-    hits = [0]*n
+    lower = len(caps) - 1
+    caps.extend([n] * (n - lower))
+    total = sum(sizes)
+    dense = total >= 9 * n
+    spread = width - sizes[-1]
+    floor = sizes[lower - 1] - 1
+    if floor and spread >= 3 and dense:
+        floor -= 1
+    hits = [0] * n
     tag = 1
-    rows = []
     for row in points:
-        x = sum(map(bits.__getitem__, row))
-        rows.append(x)
-        excess = len(row)-floor
-        if excess == 1:
+        extra = len(row) - floor
+        if extra == 1:
             for i in row:
                 hits[i] |= tag
             tag <<= 1
-        elif excess > 1:
-            for j,i in enumerate(row):
-                hits[i] |= tag << (j % excess)
-            tag <<= excess
-    live = tag-1
-    shift = live.bit_length()
-    apart = [(1 << i)-1 for i in range(n+1)]
-    raw = [{} for i in range(n+1)]
-    by = [[] for i in range(n+1)]
-    for x,row in zip(rows, points):
-        inv = full ^ x
-        if stage >= 4:
-            keep = live
-            for i in row:
-                keep &= ~hits[i]
+        elif extra > 1:
+            for j, i in enumerate(row):
+                hits[i] |= tag << (j % extra)
+            tag <<= extra
+    groups = tag - 1
+    full = (1 << n) - 1
+    raw = [{} for _ in range(n + 1)]
+    apart = [(1 << p) - 1 for p in range(n + 1)]
+    order = sorted(range(n), key=scores.__getitem__, reverse=True)
+    info = [None] * n
+    for p, i in enumerate(order, 1):
+        bit = 1 << (p - 1)
+        info[i] = p, bit, bit - 1, hits[i], raw[p]
+    for row in points:
+        x = killed = 0
         for i in row:
-            b = bits[i]
-            p = b.bit_length()
+            p, bit, prefix, hit, table = info[i]
+            x |= bit
+            killed |= hit
+        inv = full ^ x
+        survives = groups ^ killed
+        for i in row:
+            p, bit, prefix, hit, table = info[i]
+            table[inv & prefix] = survives
             apart[p] &= inv
-            if stage >= 4:
-                raw[p][inv & (b-1)] = keep
-            else:
-                by[p].append(x)
-    cache = [None]*(n+1)
-    masks = [None]*(n+1)
-    small = [d*floor for d in range(n+1)]
-    packing = stage >= 1
-    final = stage >= 4
+    masks = [None] * (n + 1)
+    choices = [None] * (n + 1)
+    small = [floor * d for d in range(n + 1)]
 
     def build(p):
         table = raw[p]
-        if not final:
-            prefix = (1 << p)-1
-            for x in by[p]:
-                row = prefix & x
-                mask = live
-                while row:
-                    i = row.bit_length()-1
-                    mask &= ~hits[order[i]]
-                    row ^= 1 << i
-                table[prefix & ~x] = mask
-        choices = []
-        for a in sorted(table, key=int.bit_count):
-            for b in choices:
-                if a & b == b:
-                    break
-            else:
-                choices.append(a)
-        cache[p] = choices
-        if stage < 3:
-            masks[p] = [(a << shift) | table[a] for a in choices]
+        seq = sorted(table) if dense else table
+        ordered = sorted(seq, key=int.bit_count)
+        if p >= 24 and width >= 13 and skip:
+            keep = ordered
         else:
-            masks[p] = [(a, table[a]) for a in choices]
-        return choices
+            keep = []
+            for a in ordered:
+                for b in keep:
+                    if a & b == b:
+                        break
+                else:
+                    keep.append(a)
+        choices[p] = keep
+        masks[p] = [(a, table[a]) for a in keep]
+        return masks[p]
 
-    def plain(left, d, caps):
+    def pair(left, cap):
+        nonlocal closest
+        if remember:
+            size = left.bit_count()
+            if size < closest:
+                closest = size
         p = left.bit_length()
-        if packing:
-            probe = left & apart[p]
-            if d == 2:
-                if probe & apart[probe.bit_length()]:
-                    return False
-            else:
-                need = 1
-                while probe:
-                    need += 1
-                    if need > d:
-                        return False
-                    probe &= apart[probe.bit_length()]
-        choices = cache[p] or build(p)
-        d -= 1
-        cap = caps[d]
-        if d == 1:
-            for a in choices:
-                rest = left & a
-                if rest.bit_count() <= cap:
+        probe = left & apart[p]
+        if probe & apart[probe.bit_length()]:
+            return False
+        for a in choices[p] or raw[p]:
+            rest = left & a
+            if rest.bit_count() <= cap:
+                q = rest.bit_length()
+                if not rest & apart[q]:
                     if not rest:
                         return True
-                    q = rest.bit_length()
-                    if packing and rest & apart[q]:
-                        continue
-                    for b in raw[q] if final else cache[q] or build(q):
+                    for b in raw[q]:
                         if not rest & b:
                             return True
-        else:
-            for a in choices:
+        return False
+
+    def plain(left, d):
+        p = left.bit_length()
+        probe = left & apart[p]
+        probe &= apart[probe.bit_length()]
+        need = 2
+        while probe:
+            need += 1
+            if need > d:
+                return False
+            probe &= apart[probe.bit_length()]
+        if not choices[p]:
+            build(p)
+        d -= 1
+        cap = small[d]
+        if d == 2:
+            for a in choices[p]:
                 rest = left & a
-                if rest.bit_count() <= cap and (not rest or plain(rest,d,caps)):
+                if rest.bit_count() <= cap and (not rest or pair(rest, floor)):
+                    return True
+        else:
+            for a in choices[p]:
+                rest = left & a
+                if rest.bit_count() <= cap and (not rest or plain(rest, d)):
                     return True
         return False
 
-    def tagged(left, d, alive):
+    def tagged(left, d, live):
         p = left.bit_length()
-        if packing:
-            probe = left & apart[p]
-            need = 1
-            while probe:
-                need += 1
-                if need > d:
-                    return False
-                probe &= apart[probe.bit_length()]
-        if not cache[p]:
-            build(p)
+        probe = left & apart[p]
+        probe &= apart[probe.bit_length()]
+        need = 2
+        while probe:
+            need += 1
+            if need > d:
+                return False
+            probe &= apart[probe.bit_length()]
         d -= 1
         cap = caps[d]
         base = small[d]
-        if stage < 3:
-            state = (left << shift) | alive
-            bound = base+shift
-            for a in masks[p]:
-                child = state & a
-                if (child ^ live).bit_count() <= bound:
-                    rest = child >> shift
+        for a, b in masks[p] or build(p):
+            rest = left & a
+            count = rest.bit_count()
+            if count <= cap:
+                alive = live & b
+                if count <= base + alive.bit_count():
                     if not rest:
                         return True
-                    if not child & live:
-                        if plain(rest,d,small):
+                    if d == 2:
+                        if pair(rest, width if alive else floor):
                             return True
-                    elif rest.bit_count() <= cap:
-                        if d == 2:
-                            if plain(rest,d,caps):
-                                return True
-                        elif tagged(rest,d,child & live):
+                    elif not alive:
+                        if plain(rest, d):
                             return True
-        else:
-            for a,b in masks[p]:
-                rest = left & a
-                count = rest.bit_count()
-                if count <= cap:
-                    if not rest:
+                    elif tagged(rest, d, alive):
                         return True
-                    child = alive & b
-                    if count <= base+child.bit_count():
-                        if not child:
-                            if plain(rest,d,small):
-                                return True
-                        elif d == 2:
-                            if plain(rest,d,caps):
-                                return True
-                        elif tagged(rest,d,child):
-                            return True
         return False
 
-    upper = n
-    for d in range(lower,upper+1):
+    closest = n + 1
+    preferred = None
+    expand = n >= 30 and total >= 6 * n
+    for d in range(lower, n + 1):
         if d == 2:
-            if plain(full,d,caps):
+            if pair(full, width):
                 return d
-        elif tagged(full,d,live):
+        elif d >= 5 and expand:
+            pending = []
+            cap = caps[d - 2]
+            base = small[d - 2]
+            rank = dense and spread >= 2 and d * width - n >= 5
+            for x, live in masks[n] or build(n):
+                if x.bit_count() > caps[d - 1]:
+                    continue
+                q = x.bit_length()
+                for a, b in masks[q] or build(q):
+                    rest = x & a
+                    size = rest.bit_count()
+                    if size <= cap:
+                        child = live & b
+                        if size <= base + child.bit_count():
+                            pending.append((rest, child))
+            if rank:
+                pending.sort(key=lambda t: (t[0].bit_count(), -t[1].bit_count()))
+            elif preferred is not None:
+                pending.insert(0, pending.pop(pending.index(preferred)))
+            closest = n + 1
+            preferred = None
+            for entry in pending:
+                rest, child = entry
+                if not rest:
+                    return d
+                before = closest
+                if child:
+                    if tagged(rest, d - 2, child):
+                        return d
+                elif plain(rest, d - 2):
+                    return d
+                if closest < before:
+                    preferred = entry
+        elif tagged(full, d, groups):
             return d
-    return -1
 
 
 def main():
-    source = os.getenv('MAKEFUN_INPUT_DIR','/input')
-    dest = os.getenv('MAKEFUN_OUTPUT_DIR','/output')
+    import gc
+    gc.disable()
+    source = os.getenv('MAKEFUN_INPUT_DIR', '/input')
+    dest = os.getenv('MAKEFUN_OUTPUT_DIR', '/output')
     name, = os.listdir(source)
-    with open(source+'/'+name,'rb') as f:
-        data = f.read()
+    lookup = {str(i).encode(): i for i in range(65)}
+    with open(source + '/' + name, 'rb') as f:
+        numbers = list(map(lookup.__getitem__, f.read().split()))
     answers = []
-    if stage >= 5:
-        lookup = {str(i).encode():i for i in range(65)}
-        stream = iter(map(lookup.__getitem__,data.split()))
-        for _ in range(next(stream)):
-            n = next(stream)
-            points = [[next(stream) for i in range(next(stream))] for j in range(next(stream))]
-            answers.append(str(minimum(n,points)))
-    else:
-        lines = iter(data.splitlines())
-        for _ in range(int(next(lines))):
-            n,m = map(int,next(lines).split())
-            points = [list(map(int,next(lines).split()[1:])) for i in range(m)]
-            answers.append(str(minimum(n,points)))
-    with open(dest+'/'+name[:-3]+'.out','w') as f:
-        f.write('\n'.join(answers)+'\n')
-    if stage >= 6:
-        os._exit(0)
+    pos = 1
+    for _ in range(numbers[0]):
+        n = numbers[pos]
+        m = numbers[pos + 1]
+        pos += 2
+        rows = []
+        for _ in range(m):
+            stop = pos + numbers[pos] + 1
+            rows.append(numbers[pos + 1:stop])
+            pos = stop
+        answers.append(str(minimum(n, rows)))
+    with open(dest + '/' + name[:-3] + '.out', 'w') as f:
+        f.write('\n'.join(answers) + '\n')
 
 
 if __name__ == '__main__':
     main()
+    os._exit(0)
 

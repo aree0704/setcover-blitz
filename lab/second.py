@@ -1,4 +1,4 @@
-"""Evaluate static branch order at first use of a pivot."""
+"""Exact set cover with bit masks for remaining points and capacity bonuses."""
 import os
 
 
@@ -12,7 +12,7 @@ def minimum(n, points):
     for row in points:
         size = len(row)
         sizes.append(size)
-        weight = size + bonus
+        weight = size + 2
         for i in row:
             scores[i] += weight
     if not all(scores):
@@ -29,8 +29,11 @@ def minimum(n, points):
     lower = len(caps) - 1
     caps.extend([n] * (n - lower))
     floor = sizes[lower - 1] - 1
-    if floor and width - sizes[-1] >= 3 and sum(sizes) >= 9 * n:
+    dense = sum(sizes) >= 9 * n
+    if floor and width - sizes[-1] >= 3 and dense:
         floor -= 1
+
+    # Partition each oversized row into one group per unit above the floor.
     hits = [0] * n
     tag = 1
     for row in points:
@@ -52,6 +55,8 @@ def minimum(n, points):
     for p, i in enumerate(order, 1):
         bit = 1 << (p - 1)
         info[i] = p, bit, bit - 1, hits[i], raw[p]
+
+    # A choice at p needs only its complement on the lower points.
     for row in points:
         x = killed = 0
         for i in row:
@@ -71,18 +76,13 @@ def minimum(n, points):
     def build(p):
         table = raw[p]
         keep = []
-        seq = sorted(table, reverse=mode<0) if mode else table
+        seq = sorted(table) if dense else table
         for a in sorted(seq, key=int.bit_count):
             for b in keep:
                 if a & b == b:
                     break
             else:
                 keep.append(a)
-        if abs(mode) == 2:
-            keep.sort(reverse=mode<0)
-        if abs(mode) >= 3:
-            mid = (1 << (p//2)) - 1
-            keep.sort(key=lambda a: mode*a.bit_count() - (a & mid).bit_count())
         choices[p] = keep
         masks[p] = [(a, table[a]) for a in keep]
         return masks[p]
@@ -165,14 +165,39 @@ def minimum(n, points):
         if d == 2:
             if pair(full, width):
                 return d
+        elif d >= 5 and dense and d * width - n >= 5:
+            # With room for overlap, prioritize the most productive pairs.
+            pending = []
+            cap = caps[d - 2]
+            base = small[d - 2]
+            for x, live in masks[n] or build(n):
+                if x.bit_count() > caps[d - 1]:
+                    continue
+                q = x.bit_length()
+                for i, (a, b) in enumerate(masks[q] or build(q)):
+                    rest = x & a
+                    size = rest.bit_count()
+                    if size <= cap:
+                        child = live & b
+                        if size <= base + child.bit_count():
+                            pending.append((size, i, rest, child))
+            pending.sort()
+            for size, i, rest, child in pending:
+                if not rest:
+                    return d
+                if child:
+                    if tagged(rest, d - 2, child):
+                        return d
+                elif plain(rest, d - 2):
+                    return d
         elif tagged(full, d, groups):
             return d
 
-mode = int(os.getenv("ORDER", "1"))
-bonus = int(os.getenv("BONUS", "2"))
-
 
 def main():
+    import gc
+    # All recursive closures fit in one batch. Reclaim them at process exit.
+    gc.disable()
     source = os.getenv('MAKEFUN_INPUT_DIR', '/input')
     dest = os.getenv('MAKEFUN_OUTPUT_DIR', '/output')
     name, = os.listdir(source)

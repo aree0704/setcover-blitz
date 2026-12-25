@@ -1,4 +1,4 @@
-"""Compare successive lab/stages.py settings with the normal process timer."""
+"""Matched runs for cumulative changes and parameter settings."""
 import os
 from pathlib import Path
 import sys
@@ -12,7 +12,8 @@ original = bench.measure
 
 def measure(label, env):
     if isinstance(label, str):
-        return original('lab/stages.py', dict(env, STAGE=label))
+        filename, *opts = label.split(',')
+        return original(filename, dict(env, **dict(item.split('=') for item in opts)))
     return original(label, env)
 
 
@@ -21,7 +22,9 @@ if __name__ == '__main__':
     if len(os.sched_getaffinity(0)) > 1:
         os.execvp('taskset',['taskset','-c',str(cpu),sys.executable,'-P','-s',*sys.argv])
     bench.measure = measure
-    stages = ['0','1','2','3','4','5','6','8']
+    stages = sys.argv[3:] or ['lab/second.py'] + ['lab/stages.py,STAGE='+str(i) for i in range(1,5)]
     for a,b in zip(stages, stages[1:]):
         for p in public()[2:]:
             bench.compare([a,b], p.stem, int(sys.argv[1]), [p])
+        if int(sys.argv[2]):
+            bench.compare([a,b], 'mixed', int(sys.argv[2]), sorted(Path('.work/tune').glob('*.in')))

@@ -1,9 +1,16 @@
-"""Exact set cover with bit masks for remaining points and capacity bonuses."""
+"""Minimum set cover with iterative deepening and projected choices."""
 import os
 
 
 def solve(n, rows):
     return minimum(n, [[i for i in range(n) if x >> i & 1] for x in rows])
+
+
+cutoff = int(os.getenv('CUTOFF','24'))
+wide = int(os.getenv('WIDE','13'))
+priority = int(os.getenv('PRIORITY','0'))
+pivot = int(os.getenv('PIVOT','0'))
+reorder = int(os.getenv('REORDER','1'))
 
 
 def minimum(n, points):
@@ -12,9 +19,8 @@ def minimum(n, points):
     for row in points:
         size = len(row)
         sizes.append(size)
-        weight = size + 2
         for i in row:
-            scores[i] += weight
+            scores[i] += size + 2
     if not all(scores):
         return -1
     sizes.sort(reverse=True)
@@ -28,24 +34,24 @@ def minimum(n, points):
             break
     lower = len(caps) - 1
     caps.extend([n] * (n - lower))
-    floor = sizes[lower - 1] - 1
-    dense = sum(sizes) >= 9 * n
-    if floor and width - sizes[-1] >= 3 and dense:
+    total = sum(sizes)
+    dense = total >= 9 * n
+    spread = width - sizes[-1]
+    floor = sizes[lower-1] - 1
+    if floor and spread >= 3 and dense:
         floor -= 1
-
-    # Partition each oversized row into one group per unit above the floor.
     hits = [0] * n
     tag = 1
     for row in points:
-        excess = len(row) - floor
-        if excess == 1:
+        extra = len(row) - floor
+        if extra == 1:
             for i in row:
                 hits[i] |= tag
             tag <<= 1
-        elif excess > 1:
+        elif extra > 1:
             for j, i in enumerate(row):
-                hits[i] |= tag << (j % excess)
-            tag <<= excess
+                hits[i] |= tag << (j % extra)
+            tag <<= extra
     groups = tag - 1
     full = (1 << n) - 1
     raw = [{} for _ in range(n + 1)]
@@ -55,8 +61,6 @@ def minimum(n, points):
     for p, i in enumerate(order, 1):
         bit = 1 << (p - 1)
         info[i] = p, bit, bit - 1, hits[i], raw[p]
-
-    # A choice at p needs only its complement on the lower points.
     for row in points:
         x = killed = 0
         for i in row:
@@ -75,19 +79,27 @@ def minimum(n, points):
 
     def build(p):
         table = raw[p]
-        keep = []
         seq = sorted(table) if dense else table
-        for a in sorted(seq, key=int.bit_count):
-            for b in keep:
-                if a & b == b:
-                    break
-            else:
-                keep.append(a)
+        ordered = sorted(seq, key=int.bit_count)
+        if p >= cutoff and width >= wide:
+            keep = ordered
+        else:
+            keep = []
+            for a in ordered:
+                for b in keep:
+                    if a & b == b:
+                        break
+                else:
+                    keep.append(a)
         choices[p] = keep
         masks[p] = [(a, table[a]) for a in keep]
         return masks[p]
 
     def pair(left, cap):
+        nonlocal closest
+        size = left.bit_count()
+        if size < closest:
+            closest = size
         p = left.bit_length()
         probe = left & apart[p]
         if probe & apart[probe.bit_length()]:
@@ -161,17 +173,70 @@ def minimum(n, points):
                         return True
         return False
 
+    preferred = None
+    closest = n + 1
+    expand = n >= 30 and total >= 6 * n
     for d in range(lower, n + 1):
         if d == 2:
             if pair(full, width):
                 return d
+        elif d >= 5 and expand:
+            rank = dense and d * width - n >= 5
+            cap = caps[d - 2]
+            base = small[d - 2]
+            pending = []
+            for j,(x, live) in enumerate(masks[n] or build(n)):
+                if x.bit_count() > caps[d - 1]:
+                    continue
+                q = x.bit_length()
+                for i, (a, b) in enumerate(masks[q] or build(q)):
+                    rest = x & a
+                    size = rest.bit_count()
+                    if size <= cap:
+                        child = live & b
+                        if size <= base + child.bit_count():
+                            pending.append((size, i, rest, child, j))
+            if rank or (pivot and d > lower):
+                if priority == 0:
+                    pending.sort()
+                elif priority == 1:
+                    pending.sort(key=lambda t:(t[0],t[2]))
+                elif priority == 2:
+                    pending.sort(key=lambda t:(t[0],t[1]+t[4]))
+                elif priority == 3:
+                    pending.sort(key=lambda t:(t[0],-t[3].bit_count()))
+                elif priority == 4:
+                    pending.sort(key=lambda t:(t[0],t[1]))
+                elif priority == 5:
+                    pending.sort(key=lambda t:(t[0],t[1],-t[3].bit_count()))
+                elif priority == 6:
+                    pending.sort(key=lambda t:(t[0],t[1]+t[4],t[2]))
+                elif priority == 7:
+                    pending.sort(key=lambda t:(t[0],t[2].bit_length(),t[1]))
+                elif priority == 8:
+                    pending.sort(key=lambda t:(t[0]+t[1],t[2]))
+            if preferred and reorder:
+                pending.insert(0,pending.pop(pending.index(preferred)))
+            closest = n + 1
+            preferred = None
+            for entry in pending:
+                size, i, rest, child, j = entry
+                if not rest:
+                    return d
+                before = closest
+                if child:
+                    if tagged(rest, d - 2, child):
+                        return d
+                elif plain(rest, d - 2):
+                    return d
+                if closest < before:
+                    preferred = entry
         elif tagged(full, d, groups):
             return d
 
 
 def main():
     import gc
-    # All recursive closures fit in one batch. Reclaim them at process exit.
     gc.disable()
     source = os.getenv('MAKEFUN_INPUT_DIR', '/input')
     dest = os.getenv('MAKEFUN_OUTPUT_DIR', '/output')
