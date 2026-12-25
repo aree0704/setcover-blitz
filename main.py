@@ -1,261 +1,226 @@
-"""Exact minimum set cover by iterative deepening on projected row masks."""
+"""Exact set cover with bit masks for remaining points and capacity bonuses."""
 import os
 
 
 def solve(n, rows):
-    """Bit-mask interface for the differential tests."""
-    incident = [[] for _ in range(n)]
-    for j, row in enumerate(rows):
-        while row:
-            i = row.bit_length() - 1
-            incident[i].append(j)
-            row ^= 1 << i
-    return minimum(incident, list(map(int.bit_count, rows)))
+    return minimum(n, [[i for i in range(n) if x >> i & 1] for x in rows])
 
 
-def minimum(incident, sizes):
-    if not all(incident):
+def minimum(n, points):
+    scores = [0] * n
+    sizes = []
+    for row in points:
+        size = len(row)
+        sizes.append(size)
+        weight = size + 2
+        for i in row:
+            scores[i] += weight
+    if not all(scores):
         return -1
-    n = len(incident)
-    ranked = sorted(sizes, reverse=True)
-    width = ranked[0]
+    sizes.sort(reverse=True)
+    width = sizes[0]
     if width == n:
         return 1
-
-    capacity = [0]
-    for size in ranked:
-        capacity.append(capacity[-1] + size)
-        if capacity[-1] >= n:
+    caps = [0]
+    for size in sizes:
+        caps.append(caps[-1] + size)
+        if caps[-1] >= n:
             break
-    lower = len(capacity) - 1
-    capacity.extend([n] * (n - lower))
+    lower = len(caps) - 1
+    caps.extend([n] * (n - lower))
+    floor = sizes[lower - 1] - 1
+    dense = sum(sizes) >= 9 * n
+    if floor and width - sizes[-1] >= 3 and dense:
+        floor -= 1
 
-    # The highest uncovered bit always names the next pivot.
-    incident.sort(key=lambda js: (len(js), sum(map(sizes.__getitem__, js))), reverse=True)
-    rows = [0] * len(sizes)
-    for i, js in enumerate(incident):
-        bit = 1 << i
-        for j in js:
-            rows[j] |= bit
-
-    full = (1 << n) - 1
-    options = [None] * (n + 1)
-    top = [0] * (n + 1)
-    uniform = ranked[lower - 1] == width
-
-    def build(p):
-        # Above p every bit is already covered. Keep maximal projections only.
-        prefix = (1 << p) - 1
-        unique = {rows[j] & prefix for j in incident[p - 1]}
-        choices = []
-        for row in sorted(unique, key=int.bit_count, reverse=True):
-            for keep in choices:
-                if not row & keep:
-                    break
-            else:
-                choices.append(prefix ^ row)
-        options[p] = choices
-        top[p] = p - choices[0].bit_count()
-        if uniform:
-            near[p] = [a for a in choices if a.bit_count() <= p - width + 1]
-        return choices
-
-    if uniform:
-        # Full-size rows suffice to fill the lower bound's capacity.
-        near = [None] * (n + 1)
-        whole = set(rows)
-        exact = [[] for _ in range(n + 1)]
-        for row in whole:
-            if row.bit_count() == width:
-                exact[row.bit_length()].append(row)
-
-        def tight(left, d):
-            # No remaining capacity for overlap or short rows.
-            if d == 1:
-                return left in whole
-            for row in exact[left.bit_length()]:
-                if row & left == row and tight(left ^ row, d - 1):
-                    return True
-            return False
-
-        def search(left, d, slack):
-            p = left.bit_length()
-            choices = options[p] or build(p)
-            if slack == 1:
-                choices = near[p]
-            d -= 1
-            cap = width * d
-            if d == 1:
-                for keep in choices:
-                    rest = left & keep
-                    size = rest.bit_count()
-                    if size < width:
-                        if not rest:
-                            return True
-                        q = rest.bit_length()
-                        last = options[q] or build(q)
-                        if size == width - 1:
-                            last = near[q]
-                        for mask in last:
-                            if not rest & mask:
-                                return True
-                    elif size == width and rest in whole:
-                        return True
-            else:
-                for keep in choices:
-                    rest = left & keep
-                    size = rest.bit_count()
-                    if size < cap:
-                        if not rest or search(rest, d, cap - size):
-                            return True
-                    elif size == cap and tight(rest, d):
-                        return True
-            return False
-
-        for d in range(lower, n + 1):
-            slack = width * d - n
-            if slack == 0:
-                if tight(full, d):
-                    return d
-            elif search(full, d, slack):
-                return d
-
-    def plain(left, d, caps):
-        p = left.bit_length()
-        choices = options[p] or build(p)
-        d -= 1
-        cap = caps[d]
-        if d == 1:
-            for keep in choices:
-                rest = left & keep
-                size = rest.bit_count()
-                if size <= cap:
-                    if not rest:
-                        return True
-                    q = rest.bit_length()
-                    last = options[q] or build(q)
-                    if size <= top[q]:
-                        for mask in last:
-                            if not rest & mask:
-                                return True
-        else:
-            for keep in choices:
-                rest = left & keep
-                if rest.bit_count() <= cap and (not rest or plain(rest, d, caps)):
-                    return True
-        return False
-
-    # Each oversized row gets one disjoint group for each unit above base.
-    # A group's bit survives only until one of its elements is covered.
-    base = ranked[min(lower + 7, len(rows) - 1)]
+    # Partition each oversized row into one group per unit above the floor.
     hits = [0] * n
     tag = 1
-    for row in rows:
-        excess = row.bit_count() - base
-        if excess > 0:
-            groups = [tag << i for i in range(excess)]
+    for row in points:
+        excess = len(row) - floor
+        if excess == 1:
+            for i in row:
+                hits[i] |= tag
+            tag <<= 1
+        elif excess > 1:
+            for j, i in enumerate(row):
+                hits[i] |= tag << (j % excess)
             tag <<= excess
-            j = 0
-            while row:
-                i = row.bit_length() - 1
-                hits[i] |= groups[j % excess]
-                row ^= 1 << i
-                j += 1
-    tags = tag - 1
-    shift = tags.bit_length()
-    small = [d * base for d in range(n + 1)]
-    marked = [None] * (n + 1)
+    groups = tag - 1
+    full = (1 << n) - 1
+    raw = [{} for _ in range(n + 1)]
+    apart = [(1 << p) - 1 for p in range(n + 1)]
+    order = sorted(range(n), key=scores.__getitem__, reverse=True)
+    info = [None] * n
+    for p, i in enumerate(order, 1):
+        bit = 1 << (p - 1)
+        info[i] = p, bit, bit - 1, hits[i], raw[p]
 
-    def mark(p):
-        masks = []
-        prefix = (1 << p) - 1
-        for keep in options[p] or build(p):
-            x = prefix ^ keep
-            killed = 0
-            while x:
-                i = x.bit_length() - 1
-                killed |= hits[i]
-                x ^= 1 << i
-            masks.append((keep << shift) | (tags ^ killed))
-        marked[p] = masks
-        return masks
+    # A choice at p needs only its complement on the lower points.
+    for row in points:
+        x = killed = 0
+        for i in row:
+            p, bit, prefix, hit, table = info[i]
+            x |= bit
+            killed |= hit
+        inv = full ^ x
+        survives = groups ^ killed
+        for i in row:
+            p, bit, prefix, hit, table = info[i]
+            table[inv & prefix] = survives
+            apart[p] &= inv
+    masks = [None] * (n + 1)
+    choices = [None] * (n + 1)
+    small = [floor * d for d in range(n + 1)]
 
-    def tagged(state, d):
-        p = state.bit_length() - shift
-        d -= 1
-        limit = small[d] + shift
-        cap = capacity[d]
-        for mask in marked[p] or mark(p):
-            child = state & mask
-            # Count remaining elements plus retired groups in one operation.
-            if (child ^ tags).bit_count() <= limit:
-                rest = child >> shift
-                if not rest:
-                    return True
-                if not child & tags:
-                    if plain(rest, d, small):
+    def build(p):
+        table = raw[p]
+        keep = []
+        seq = sorted(table) if dense else table
+        for a in sorted(seq, key=int.bit_count):
+            for b in keep:
+                if a & b == b:
+                    break
+            else:
+                keep.append(a)
+        choices[p] = keep
+        masks[p] = [(a, table[a]) for a in keep]
+        return masks[p]
+
+    def pair(left, cap):
+        p = left.bit_length()
+        probe = left & apart[p]
+        if probe & apart[probe.bit_length()]:
+            return False
+        for a in choices[p] or raw[p]:
+            rest = left & a
+            if rest.bit_count() <= cap:
+                q = rest.bit_length()
+                if not rest & apart[q]:
+                    if not rest:
                         return True
-                elif rest.bit_count() <= cap:
-                    if d == 2:
-                        if plain(rest, d, capacity):
+                    for b in raw[q]:
+                        if not rest & b:
                             return True
-                    elif tagged(child, d):
+        return False
+
+    def plain(left, d):
+        p = left.bit_length()
+        probe = left & apart[p]
+        probe &= apart[probe.bit_length()]
+        need = 2
+        while probe:
+            need += 1
+            if need > d:
+                return False
+            probe &= apart[probe.bit_length()]
+        if not choices[p]:
+            build(p)
+        d -= 1
+        cap = small[d]
+        if d == 2:
+            for a in choices[p]:
+                rest = left & a
+                if rest.bit_count() <= cap and (not rest or pair(rest, floor)):
+                    return True
+        else:
+            for a in choices[p]:
+                rest = left & a
+                if rest.bit_count() <= cap and (not rest or plain(rest, d)):
+                    return True
+        return False
+
+    def tagged(left, d, live):
+        p = left.bit_length()
+        probe = left & apart[p]
+        probe &= apart[probe.bit_length()]
+        need = 2
+        while probe:
+            need += 1
+            if need > d:
+                return False
+            probe &= apart[probe.bit_length()]
+        d -= 1
+        cap = caps[d]
+        base = small[d]
+        for a, b in masks[p] or build(p):
+            rest = left & a
+            count = rest.bit_count()
+            if count <= cap:
+                alive = live & b
+                if count <= base + alive.bit_count():
+                    if not rest:
+                        return True
+                    if d == 2:
+                        if pair(rest, width if alive else floor):
+                            return True
+                    elif not alive:
+                        if plain(rest, d):
+                            return True
+                    elif tagged(rest, d, alive):
                         return True
         return False
 
-    # A feasible cover supplies an upper bound. Try replacing two trailing
-    # rows and one earlier row by just two rows.
-    picked = []
-    left = full
-    while left:
-        best = 0
-        for row in rows:
-            gain = (row & left).bit_count()
-            if gain > best:
-                winner, best = row, gain
-        picked.append(winner)
-        left &= ~winner
-    upper = len(picked)
-    if upper > lower:
-        for i in range(upper - 2):
-            left = full
-            for j, row in enumerate(picked[:-2]):
-                if i != j:
-                    left &= ~row
-            if not left or plain(left, 2, capacity):
-                upper -= 1
-                break
-
-    for d in range(lower, upper):
+    for d in range(lower, n + 1):
         if d == 2:
-            if plain(full, d, capacity):
+            if pair(full, width):
                 return d
-        elif tagged((full << shift) | tags, d):
+        elif d >= 5 and dense and d * width - n >= 5:
+            # With room for overlap, prioritize the most productive pairs.
+            pending = []
+            cap = caps[d - 2]
+            base = small[d - 2]
+            for x, live in masks[n] or build(n):
+                if x.bit_count() > caps[d - 1]:
+                    continue
+                q = x.bit_length()
+                for i, (a, b) in enumerate(masks[q] or build(q)):
+                    rest = x & a
+                    size = rest.bit_count()
+                    if size <= cap:
+                        child = live & b
+                        if size <= base + child.bit_count():
+                            pending.append((size, i, rest, child))
+            pending.sort()
+            for size, i, rest, child in pending:
+                if not rest:
+                    return d
+                if child:
+                    if tagged(rest, d - 2, child):
+                        return d
+                elif plain(rest, d - 2):
+                    return d
+        elif tagged(full, d, groups):
             return d
-    return upper
 
 
 def main():
+    import gc
+    # All recursive closures fit in one batch. Reclaim them at process exit.
+    gc.disable()
     source = os.getenv('MAKEFUN_INPUT_DIR', '/input')
     dest = os.getenv('MAKEFUN_OUTPUT_DIR', '/output')
     name, = os.listdir(source)
+    lookup = {str(i).encode(): i for i in range(65)}
     with open(source + '/' + name, 'rb') as f:
-        lines = iter(f.read().splitlines())
+        numbers = list(map(lookup.__getitem__, f.read().split()))
     answers = []
-    indexes = {str(i).encode(): i for i in range(40)}
-    for _ in range(int(next(lines))):
-        n, m = map(int, next(lines).split())
-        incident = [[] for _ in range(n)]
-        sizes = []
-        for j in range(m):
-            row = next(lines).split()[1:]
-            sizes.append(len(row))
-            for x in row:
-                incident[indexes[x]].append(j)
-        answers.append(str(minimum(incident, sizes)))
+    pos = 1
+    for _ in range(numbers[0]):
+        n = numbers[pos]
+        m = numbers[pos + 1]
+        pos += 2
+        rows = []
+        for _ in range(m):
+            stop = pos + numbers[pos] + 1
+            rows.append(numbers[pos + 1:stop])
+            pos = stop
+        answers.append(str(minimum(n, rows)))
     with open(dest + '/' + name[:-3] + '.out', 'w') as f:
         f.write('\n'.join(answers) + '\n')
 
 
 if __name__ == '__main__':
     main()
+    os._exit(0)
+

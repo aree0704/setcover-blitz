@@ -1,132 +1,207 @@
-# Search experiments
+# Revision 2 measurements
 
-Work started at 05:19:16 UTC on 2026-12-25. The supplied interpreter
-reported Python 3.13.18. RULES.txt describes 3.13.17 at kit release.
-All results below are local. The official input distribution and CPU
-tick behavior on the grader are unknown.
+Started 2026-12-25 at 05:42:46 UTC. The previous entry is preserved in
+`lab/first.py`. The new entry uses only `main.py`. No earlier contest
+source was consulted. All measurements used the supplied 3.13.18
+interpreter. The rules mention a 3.13.17 pin at release.
 
-## Measurements
+## End-to-end comparison
 
-The first simple iterative search took 549.2 ms per development batch.
-Moving the pivot to the high bit, projecting rows, removing contained
-choices and summing the largest row sizes brought that to 124.9 ms.
-Adding row-size tie breaking and group tags brought the next version to
-68.8 ms. These preliminary runs used one, one and two rounds respectively.
+The [README](README.md) reports both 16-pair runs against first.py,
+including intervals. The starting one-minute load averages from uptime
+were 17.57 and 16.25 for run A and its fresh holdout, then 3.24 and 3.80
+for run B and its fresh holdout. Both use the same affinity and files.
+An earlier six-pair comparison with the dense control gave 30.91 ± 0.31
+ms for practice. Neither full comparison reached the 28 ms target.
 
-The table uses two repetitions on each of 12 development files, alternating
-pairs in table order. CPU is mean net milliseconds per file including
-startup and I/O. Nodes count entries to search routines over all 699
-instances in a separate run. Inline last-row tests and level expansion do
-not create recursive calls, so these counts alone can overstate savings.
-The variants branch from different baselines. The lab files share core.py
-for parsing and setup and have extra import costs.
+The additional sets used eight alternating pairs per file.
 
-| File | Idea | CPU ms | Nodes | Decision and evidence |
-| --- | --- | ---: | ---: | --- |
-| plain | Frequency and size tie break, projection and capacity | 75.40 | 2,085,973 | Keep as control |
-| cluster | Recompute column costs after each block of pivots | 78.51 | 1,912,509 | Drop, sorting absorbed the savings |
-| high | Greedy incompatible elements near root | 78.13 | 2,073,839 | Drop, too few extra cuts |
-| greedy | Construct a cover and try three rows for two | 72.48 | 1,922,370 | Keep for variable sizes |
-| tail | Inline the pair and test maximum projected size | 75.88 | 1,380,983 | Keep size test in variable-size path, little gain alone |
-| levels | Distinct rests at level two | 71.87 | 2,001,491 | Drop from final, modest gain against plain and extra sorting |
-| slack | Switch to exact row matching at zero slack | 69.56 | 2,085,970 | Keep, cheaper per call |
-| combo | Lazy tag masks, two-row loop and zero slack | 56.92 | 1,051,472 | Keep combined approach |
-| budget | Separate near-uniform search and one-unit bucket | 53.88 | 1,060,300 | Keep, cheaper near the leaves |
-| suffix | Index all projected size cutoffs | 54.27 | 1,060,280 | Drop, greater setup cost |
-| order | Second-order frequency tie break | 53.28 | 1,025,922 | Drop, inconsistent across repeats |
-| main.py | Integrated entry with tuned group threshold | 53.10 | 1,001,297 | Final |
+| Set | Files | First ms | Revised ms | Saved ms | Revised max wall ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Prior holdout | 12 | 56.22 ± 4.45 | 35.89 ± 1.65 | 20.33 ± 4.02 | 55.40 |
+| Heavy | 6 | 81.60 ± 7.93 | 48.47 ± 5.54 | 33.13 ± 4.65 | 66.75 |
+| Edge | 1 | 63.34 ± 4.04 | 37.65 ± 2.68 | 25.70 ± 3.80 | 56.12 |
 
-In a separate 16-round paired run the entry saved 22.64 ± 4.04 ms over
-plain. In that run null CPU averaged 11.25 ms on the development mix and
-15.76 ms on practice. The entry took 61.77 ± 8.50, 78.29 ± 18.04 and
-49.71 ± 1.82 ms on the development, practice and large batches. The
-single-entry measurements in the README used identical settings across
-the two mixed sets, with null means of 9.30 and 9.92 ms. Both sets of
-measurements include fluctuations in machine load.
+The timer pins the parent and children with taskset, launches a single
+worker at a time, and reads user plus system CPU via wait4. Each program
+is immediately followed by an empty Python file. The order reverses on
+successive pairs. In each pair subtract the corresponding null, then take
+the difference. For a mixed set each file mean has equal weight. For one
+file use the repeated samples directly. Intervals use two-sided Student t
+multipliers through 12 samples and a conservative 2.18 above that.
+Machine load varies. An interval on local measurements does not predict
+the official ranking.
 
-## Screening details
+## Bringing in the five changes
 
-* In-process screening excludes process startup, parsing and file I/O.
-  The tail experiment measured 80.38 ms with six-bit chunks of incidence
-  masks, 900.18 with sets of pair complements, 84.24 with a dictionary
-  of one-row answers and 74.72 with the projected maximum. The three-row
-  guard adds the largest pivot projection to the two-row capacity.
-* The top-level incompatible-element bound took 77.70 ms through the
-  first choice and 77.23 through the second. Summing downward-rounded
-  reciprocals of maximum live gains took 108.26. Recomputing the largest
-  live gains took 93.10. These bounds are safe because incompatible
-  elements need separate rows, reciprocal charges on one row sum to at
-  most one, and overlaps can only decrease the sum of gains.
-* Sorting distinct two-step rests took 70.78 ms. Testing containment too
-  took 71.79. A smaller rest can always use a larger rest's completion.
-* At a base taken from zero-based rank L + offset, offsets 0, 2, 4, 6,
-  9 and 12 took 57.28, 55.88, 54.26, 53.19, 53.42 and 57.59 ms. The
-  integrated code uses 7 between the two best settings. Switching out
-  of tagged recursion with 2, 3, 4 or 5 choices left took 56.25,
-  58.92, 61.05 and 62.97 ms respectively.
-* The last three changes failed to give a reliable improvement. Increasing
-  the exchange size from two trailing rows to three or four moved 74.16 ms
-  to 73.34 or 73.78. Indexing every size cutoff cost an extra 1.11 ± 1.32
-  ms against budget in three rounds. Using the frequencies of other
-  elements to break ties moved 53.14 to 53.15 and 53.24 to 52.86 ms.
-  Exploration stopped there.
-* In 80 alternating startup samples the empty command cost 9.134 ± 0.036
-  ms, importing os added −0.007 ± 0.056 ms, ordinary shutdown cost
-  1.234 ± 0.062 ms against immediate exit, and compiling the entry after
-  reading it cost 3.281 ± 0.047 ms. The small negative import delta is
-  consistent with noise. Normal shutdown also appears in the null control.
-  The entry imports only os and uses ordinary interpreter shutdown.
+The common harness in stages.py isolates adjacent changes without
+changing compiled source length. Stage 0 uses the ordinary capacity and
+packed groups at the previous deeper rank. Its starting point has neither
+a special uniform path nor a greedy ceiling. It is distinct from first.py.
+Positive numbers in this table mean lower net CPU. Each row uses its
+own ten alternating pairs on both public batches, so the deltas should
+not be added to the original entry's time.
 
-## Workload and verification
+| Stage | Change | Practice saved ms | Large saved ms | Practice nodes | Mixed nodes |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 0 | Common starting point | — | — | 75,229 | 1,022,464 |
+| 1 | Greedy incompatible set at each node | 4.83 ± 0.90 | 8.90 ± 0.60 | 64,274 | 866,824 |
+| 2 | Floor below the L-th row, extra reduction for dense spread | 15.20 ± 1.17 | 7.38 ± 0.44 | 33,425 | 442,483 |
+| 3 | Pass live groups separately after capacity succeeds | 2.54 ± 2.26 | 2.06 ± 0.37 | 33,425 | 442,483 |
+| 4 | Projected dictionaries, raw last-row loop | 3.56 ± 0.91 | 1.13 ± 3.23 | 33,425 | 442,483 |
+| 5 | Single split and mapped integer iterator | −1.23 ± 1.85 | −0.11 ± 0.68 | 33,425 | 442,483 |
+| 6 | Immediate exit after closing output | 2.24 ± 0.62 | 1.81 ± 0.76 | 33,425 | 442,483 |
+| 8 | Score each occurrence by length plus two | 1.40 ± 1.97 | 0.66 ± 1.44 | 33,170 | 443,554 |
 
-The generator uses a different solver's attempted rows as its work unit.
-Practice took 2,148,395 and large took 2,872,424. The target for development
-and holdout is about 2.15 million. The six stress files reached 3.12 to
-3.65 million. Instances that exceed a trial limit are redrawn. The
-generator tries to include a case missed by greedy, twenty tie shuffles
-and a width-24 beam, with bounded retries. The rules give ranges and
-describe filtering without the full sampling law. The local mix emphasizes
-38 to 40 elements and 60 to 64 rows, with other ranges for figures, small
-cases and fixed counts. Figures include finite planes, Hamming neighborhoods,
-triple systems and board moves. The twelve edge instances come directly
-from the public edge file. Seed 624103 and its next eleven seeds were
-used only after the search code was finalized.
+The final parser slices a mapped list instead of repeatedly calling next.
+With precomputed point metadata and a separate pair loop this saved
+2.16 ± 0.95 ms on practice, 2.09 ± 1.76 on large and 1.26 ± 0.79 on mixed
+against floor.py in five rounds. These are combined effects. Stage 5
+alone had no clear gain. Using a separate group integer avoids shifting
+large masks. A raw final scan avoids building many one-use lists.
 
-The benchmark pins itself with taskset and uses wait4 to measure fresh
-Python processes. Each entry sample subtracts the immediately following
-empty program. For multiple files the unit of the interval is a file mean.
-For one file the unit is a repetition. The multiplier uses a two-sided
-Student t interval up to 12 samples and a conservative 2.18 thereafter.
-The numbers estimate local variation, without predicting a rank.
+The stage 2–8 density rule used a mean incidence of at least ten and a
+top row larger than the L-th. The later floor control and final entry
+use at least nine and a longest-to-shortest spread of at least three.
+This reduced search entries in the two spread groups by 17,899 and
+7,829, with a small overall timing effect. The placement of points inside
+a group only affects how quickly the bound tightens.
 
-All eleven runnable experiments at their defaults and the final entry
-passed all four public examples and the three differential suites. An
-empty family is included as an extra mathematical test outside the file
-format. The separate file suite compares bytes with independently computed
-results. The 0.3 second guard was observed for the final entry in the
-reported runs. The slower plain comparison control hit 469.87 ms wall
-once. There is no bound of 0.3 seconds on arbitrary set cover inputs.
+In 80 alternating startup samples the empty command cost 9.515 ± 0.047
+ms, importing os added −0.010 ± 0.060 ms, regular shutdown cost
+1.259 ± 0.054 ms against immediate exit, and compiling the entry after
+reading the file cost 3.117 ± 0.067 ms. The negative import estimate is
+within noise. The official null also pays regular shutdown. Disabling
+cyclic collection during the batch had no clear isolated practice benefit
+(0.12 ± 3.30 ms saved). Retaining the closures for at most 64 instances
+keeps collection out of the search. The output file closes explicitly.
 
-After the README setup, these commands reproduce the lab checks in Bash.
+## Experimental controls
+
+Numbers are net CPU milliseconds per file. Nodes are total recursive
+search and pair entries on 699 development instances in a separate
+instrumented pass. Counts omit inline containment loops and root level
+expansion. Lower counts can reflect a change of implementation. The
+table uses paired screens of two rounds for the research controls, three
+for stages and the full run B for first and main. Use paired deltas for
+attribution because the absolute timings came from different runs.
+
+| Program | Practice | Large | Mixed | Mixed nodes | Choice |
+| --- | ---: | ---: | ---: | ---: | --- |
+| first | 55.58 | 49.65 | 55.46 | 1,001,297 | Preserve as original baseline |
+| stages | 44.95 | 33.65 | 48.34 | 443,554 | Keep ablation harness |
+| floor | 40.49 | 28.19 | 39.10 | 420,989 | Use revised density rule |
+| exact | 41.87 | 29.95 | 42.66 | 504,904 | Drop extra zero and one slack recursion |
+| greedy | 42.72 | 30.19 | 40.11 | 395,050 | Drop greedy and three-for-two swap |
+| pair | 43.78 | 31.79 | 43.46 | 419,548 | Drop exact pair cap |
+| rebuild | 81.84 | 74.27 | 74.00 | 386,387 | Drop projected subtree rebuild |
+| owner | 41.16 | 29.82 | 40.81 | 429,666 | Drop branching by required group owners |
+| setup | 38.71 | 27.45 | 37.91 | 420,989 | Keep point metadata, slicing and direct pair scan |
+| double | 42.71 | 30.09 | 41.57 | 384,641 | Drop second loss level |
+| rank | 34.54 | 28.75 | 38.96 | 422,966 | Limit numeric tie breaking to dense inputs |
+| dense | 35.01 | 27.55 | 37.61 | 422,121 | Keep as control before root expansion |
+| main | 33.04 | 31.65 | 35.64 | 378,653 | Keep selective two-level expansion |
+
+Pair capacity scans all possible second rows on first use of each pivot
+and bounds the union on its prefix. It removed just 1,441 calls against
+floor and cost 4.43 ± 0.55 ms per mixed batch. The rebuild trial estimates
+a subtree's size from mean incidence, depth and first pivot degree. Above
+900 it projects and removes dominated rows, renumbers points and solves
+each child within the remaining budget. Even with a budget it cost
+34.89 ± 5.85 ms extra. The owner test tries the rows owning bonuses a
+completion cannot avoid. It added 1.30 ± 0.66 ms. Tracking two loss
+levels for wide rows cost 3.65 ± 0.75 ms against setup despite pruning.
+
+## Exact matching and greedy by kind
+
+In-memory totals below use the practice, large and 12 mixed batches, 810
+instances in all. Each comparison alternated six times. Each cell lists
+recursive entries and CPU milliseconds for the entire group. The control
+was remeasured with each variant. Parsing, compilation and process exit
+are excluded. Equal rows split at width seven. Close means a spread of
+one or two. Other varying sizes split at mean incidence ten. Fixed points
+all have the same occurrence count. Small, impossible or full-row cases
+go in easy first.
+
+| Kind | Count | Floor for exact | Exact | Floor for greedy | Greedy |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Equal short | 114 | 78,353 / 100.37 | 140,956 / 107.12 | 78,353 / 104.34 | 77,789 / 112.21 |
+| Fixed | 134 | 78,311 / 81.55 | 78,394 / 88.82 | 78,311 / 81.50 | 63,353 / 78.03 |
+| Close | 138 | 69,877 / 106.42 | 100,550 / 110.57 | 69,877 / 108.34 | 69,105 / 118.93 |
+| Spread sparse | 137 | 128,595 / 120.24 | 130,620 / 123.85 | 128,595 / 120.12 | 122,555 / 123.93 |
+| Easy | 123 | 293 / 12.15 | 380 / 12.47 | 293 / 13.45 | 209 / 12.95 |
+| Spread dense | 101 | 52,452 / 101.95 | 52,693 / 104.42 | 52,452 / 113.82 | 51,095 / 110.21 |
+| Equal wide | 63 | 66,745 / 90.54 | 70,525 / 94.25 | 66,745 / 110.01 | 64,610 / 110.83 |
+
+With only zero slack specialized, equal short took 96.43 against 95.75
+ms. One spare unit made that group more expensive. In the practice pair
+loop 4,040 states passing the packing check had zero spare capacity, but
+3,111 used a reduced last-row cap one below the original maximum. Direct
+lookup of an original full row does not settle those cases. The greedy
+saving on fixed inputs was 3.47 ± 3.18 ms over the group. Selective use
+on sparse varying sizes still lost time including setup and compilation.
+
+## Final search order and stopping point
+
+In the setup control 10,145 of 12,368 practice pair calls belonged to
+the feasible depth. Sorting static choices by projected size and then
+numeric complement favors covering other high-priority points. Doing
+this everywhere hurt short equal rows. The dense-only variant led to the
+two-level trial. Its ordered frontier lists smaller remainders first,
+then the second choice index, then the remaining mask and live groups.
+This keeps every feasible branch. Only the traversal order changes.
+
+The final expansion rule saved 4.04 ± 0.35 ms on practice and 2.44 ± 1.74
+on mixed against dense.py in six rounds. It cost 1.12 ± 0.78 on large.
+The revised entry made 23,045 practice and 23,147 large search calls,
+against 79,372 and 69,387 for first.py. Once below 36 ms, the last three
+trials gave no reliable overall gain, so exploration stopped.
+
+| Last trial | Practice saved ms | Large saved ms | Mixed saved ms |
+| --- | ---: | ---: | ---: |
+| Pre-filter final choices at floor size | 0.10 ± 1.23 | 4.16 ± 4.33 | 0.54 ± 1.36 |
+| Selective sparse greedy ceiling | −0.97 ± 0.53 | 1.73 ± 5.59 | −0.79 ± 2.53 |
+| Also expand sparse pivots with at most four choices | −0.03 ± 0.86 | 0.18 ± 1.71 | 0.48 ± 0.55 |
+
+## Reproduction and scope
+
+The synthetic work unit is an attempted row in the independent solver.
+Practice took 2,148,395 and large took 2,872,424. The target per ordinary
+mixed batch is about 2.15 million. The heavy files reached 3.12 to 3.65
+million. The generator implements the seven described makers and uses
+the twelve public edge cases directly. It emphasizes 38–40 elements and
+60–64 rows outside fixed-count, small and figure cases. Sampling and
+difficulty filtering approximate the published description. The fresh
+holdout used seeds 850209 through 850220 after entry selection. The old
+holdout was retained for a separate comparison.
+
+The README covers full verification. The seven earlier stage settings
+also passed all four examples, the 65,812 exhaustive families, 100,000
+small cases and 3,162 reference cases. The following commands reproduce
+additional diagnostics after generating the files.
 
 ```sh
-variants=(lab/{budget,cluster,combo,greedy,high,levels,order,plain,slack,suffix,tail}.py)
-for file in "${variants[@]}"; do "$PY" -P -s tests/run_public.py "$file" || exit 1; done
-"$PY" -P -s tests/verify.py main.py "${variants[@]}"
-"$PY" -P -s tests/nodes.py main.py "${variants[@]}"
-"$PY" -P -s tests/profile.py main.py
-"$PY" -P -s tests/scan.py tail mode 4 1 3 2
-"$PY" -P -s tests/scan.py high mode 1 2 3 4
-"$PY" -P -s tests/scan.py combo offset 0 2 4 6 9 12
-"$PY" -P -s tests/bench.py lab/budget.py lab/suffix.py -r 2 --mixed-only
+uptime
+"$PY" -P -s tests/ablate.py 10
+"$PY" -P -s tests/nodes.py main.py lab/*.py
+uptime
+"$PY" -P -s tests/kinds.py lab/floor.py lab/exact.py 6
+uptime
+"$PY" -P -s tests/kinds.py lab/floor.py lab/greedy.py 6
+uptime
+"$PY" -P -s tests/bench.py lab/dense.py main.py -r 6
+uptime
+"$PY" -P -s tests/startup.py
 ```
 
-## Three next experiments
+## Three ideas for another revision
 
-1. Build a bit mask of disjoint successor rows only for zero-slack calls
-   above the last pair. Measure the setup break-even point by row density.
-2. At three rows left, cache a tighter pair capacity conditioned on the
-   first chosen row and pivot. Measure the rejection rate per cache build.
-3. Try pricing the extra units of large rows with alternative partitions
-   that balance how often each group is hit. Preserve disjointness inside
-   each row and measure the effect on variable-size instances.
+1. Index the final-row projections that can lose just one point by the
+   uncovered row size. Build the index only on repeated visits and
+   compare its construction cost with raw dictionary scans.
+2. Schedule two-level expansion from observed branching counts at the
+   first two pivots. A small frontier may repay sorting even at moderate
+   density, while a large one may favor immediate depth-first search.
+3. Track an inexpensive witness for a near-complete cover during the
+   failed depth. Try extending that witness at the next depth before
+   starting a full search, keeping every fallback exact.
