@@ -159,33 +159,38 @@ def minimum(n, points):
             build(p)
         d -= 1
         base = small[d]
-        if live:
+        if d == 2:
+            if live:
+                cap = caps[2]
+                for a, b in masks[p]:
+                    rest = left & a
+                    count = rest.bit_count()
+                    if count < closest:
+                        closest = count
+                        witness = rest, live & b
+                    if count <= cap:
+                        child = live & b
+                        if count <= base + child.bit_count():
+                            if not rest or pair(rest, width if child else floor):
+                                return True
+            else:
+                for a in choices[p]:
+                    rest = left & a
+                    count = rest.bit_count()
+                    if count < closest:
+                        closest = count
+                        witness = rest, 0
+                    if count <= base and (not rest or pair(rest, floor)):
+                        return True
+        elif live:
             cap = caps[d]
-            for a,b in masks[p]:
+            for a, b in masks[p]:
                 rest = left & a
                 count = rest.bit_count()
-                if d == 2 and count < closest:
-                    closest = count
-                    witness = rest, live & b
                 if count <= cap:
                     child = live & b
-                    if count <= base + child.bit_count():
-                        if not rest:
-                            return True
-                        if d == 2:
-                            if pair(rest, width if child else floor):
-                                return True
-                        elif search(rest, d, child):
-                            return True
-        elif d == 2:
-            for a in choices[p]:
-                rest = left & a
-                count = rest.bit_count()
-                if count < closest:
-                    closest = count
-                    witness = rest, 0
-                if count <= base and (not rest or pair(rest, floor)):
-                    return True
+                    if count <= base + child.bit_count() and (not rest or search(rest, d, child)):
+                        return True
         else:
             for a in choices[p]:
                 rest = left & a
@@ -193,15 +198,17 @@ def minimum(n, points):
                     return True
         return False
 
+    # Each failed start can supply one short tail to try with an extra row.
     closest = bits + 1
-    preferred = witness = None
+    witness = None
     starts = []
-    expand = groups and n >= 30 and total >= 6*n
-    for d in range(lower, n+1):
+    expand = groups and n >= 30 and total >= 6 * n
+    for d in range(lower, n + 1):
+        preferred = None
         if starts:
-            starts.sort(key=lambda t:t[0])
+            starts.sort(key=lambda t: t[0])
             preferred = starts[0][2]
-            for size, (tail, live), entry in starts[:probes]:
+            for size, (tail, live), entry in starts[:16]:
                 if search(tail, 3, live):
                     return d
             starts.clear()
@@ -213,13 +220,13 @@ def minimum(n, points):
             if pair(full, width):
                 return d
         elif d >= 5 and expand:
-            cap = caps[d-2]
-            base = small[d-2]
+            cap = caps[d - 2]
+            base = small[d - 2]
             pending = []
             for x, live in masks[n] or build(n):
-                if x.bit_count() <= caps[d-1]:
+                if x.bit_count() <= caps[d - 1]:
                     q = x.bit_length()
-                    for i,(a,b) in enumerate(masks[q] or build(q)):
+                    for i, (a, b) in enumerate(masks[q] or build(q)):
                         rest = x & a
                         size = rest.bit_count()
                         if size <= cap:
@@ -227,15 +234,11 @@ def minimum(n, points):
                             if size <= base + child.bit_count():
                                 pending.append((size, i, rest, child))
             if dense and d * width - n >= 5:
-                if spread <= tie:
-                    pending.sort(key=lambda entry:(entry[0],-entry[3].bit_count()))
-                else:
-                    pending.sort()
+                pending.sort()
             if preferred:
                 pending.insert(0, pending.pop(pending.index(preferred)))
-            preferred = None
             for entry in pending:
-                closest = n+1
+                closest = n + 1
                 witness = None
                 if not entry[2] or search(entry[2], d - 2, entry[3]):
                     return d
@@ -243,10 +246,6 @@ def minimum(n, points):
                     starts.append((closest, witness, entry))
         elif search(full, d, groups):
             return d
-
-
-probes = int(os.getenv('PROBES','16'))
-tie = int(os.getenv('TIE','40'))
 
 
 def main():

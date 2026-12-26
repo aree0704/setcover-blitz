@@ -1,30 +1,20 @@
-"""Matched runs for cumulative changes and parameter settings."""
+"""Compare one or more alternatives with revision four in fresh processes."""
 import os
 from pathlib import Path
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import bench
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from bench import compare
 from run_public import public
-
-original = bench.measure
-
-
-def measure(label, env):
-    if isinstance(label, str):
-        filename, *opts = label.split(',')
-        return original(filename, dict(env, **dict(item.split('=') for item in opts)))
-    return original(label, env)
 
 
 if __name__ == '__main__':
-    cpu = max(os.sched_getaffinity(0))
-    if len(os.sched_getaffinity(0)) > 1:
-        os.execvp('taskset',['taskset','-c',str(cpu),sys.executable,'-P','-s',*sys.argv])
-    bench.measure = measure
-    stages = sys.argv[3:] or ['lab/second.py'] + ['lab/stages.py,STAGE='+str(i) for i in range(1,5)]
-    for a,b in zip(stages, stages[1:]):
-        for p in public()[2:]:
-            bench.compare([a,b], p.stem, int(sys.argv[1]), [p])
+    cpus = sorted(os.sched_getaffinity(0))
+    if len(cpus)>1:
+        os.execvp('taskset',['taskset','-c',str(cpus[-1]),sys.executable,'-P','-s',*sys.argv])
+    for candidate in sys.argv[3:] or ['lab/joined.py','main.py']:
+        pair = [Path('lab/fourth.py'),Path(candidate)]
+        for case in public():
+            compare(pair,case.stem,int(sys.argv[1]),[case])
         if int(sys.argv[2]):
-            bench.compare([a,b], 'mixed', int(sys.argv[2]), sorted(Path('.work/tune').glob('*.in')))
+            compare(pair,'mixed',int(sys.argv[2]),sorted(Path('.work/tune').glob('*.in')))

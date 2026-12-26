@@ -1,0 +1,383 @@
+"""Minimum set cover by iterative deepening on two capacity bounds."""
+import os
+
+
+def solve(n, rows):
+    return minimum(n, [[i for i in range(n) if r >> i & 1] for r in rows])
+
+
+def gain_cover(n, points, order, width, lower):
+    # One field per row. The top bit of each field is reserved for comparisons.
+    stride = width.bit_length()+1
+    high = 1 << (stride-1)
+    length = stride*len(points)
+    ones = ((1 << length)-1)//(2*high-1)
+    flags = ones*high
+    bias = [ones*(high-k) for k in range(width+1)]
+    full = (1 << n)-1
+    bit = [0]*n
+    for p,i in enumerate(order):
+        bit[i] = 1 << p
+    ranked = []
+    for row in points:
+        mask = 0
+        for i in row:
+            mask |= bit[i]
+        ranked.append((len(row),mask,row))
+    inc = [0]*(n+1)
+    remove = [0]*(length+1)
+    keep = remove.copy()
+    tails = [[] for _ in inc]
+    unit = 1
+    for _,mask,row in sorted(ranked):
+        inv = full ^ mask
+        j = unit.bit_length()+stride-1
+        remove[j] = inv
+        keep[j] = flags ^ (high*unit)
+        for i in row:
+            p = bit[i].bit_length()
+            inc[p] |= unit
+            tails[p].append(inv)
+        unit <<= stride
+    root = sum(inc)
+    through = [x*high for x in inc]
+    losses = {}
+
+    def search(left,size,d,gain,allowed,top):
+        slack = d*top-size
+        level = top
+        marks = (gain+bias[level]) & allowed
+        while (count := marks.bit_count()) < d:
+            slack -= d-count
+            if slack < 0:
+                return False
+            level -= 1
+            if not count:
+                top = level
+            if not level:
+                break
+            marks = (gain+bias[level]) & allowed
+        if level-slack > 1:
+            allowed = marks if not slack else (gain+bias[level-slack]) & allowed
+        options = through[left.bit_length()] & allowed
+        big = (gain+bias[(size+d-1)//d]) & allowed
+        if big.bit_count() < options.bit_count():
+            options = big
+        d -= 1
+        while options:
+            j = options.bit_length()
+            options &= keep[j]
+            allowed &= keep[j]
+            rest = left & remove[j]
+            if not rest:
+                return True
+            x = left ^ rest
+            loss = losses.get(x)
+            if loss is None:
+                y = x
+                loss = 0
+                while y:
+                    p = y.bit_length()
+                    loss += inc[p]
+                    y ^= 1 << (p-1)
+                losses[x] = loss
+            child = gain-loss
+            size = rest.bit_count()
+            if d == 2:
+                big = (child+bias[(size+1)>>1]) & allowed
+                while big:
+                    t = big.bit_length()
+                    tail = rest & remove[t]
+                    if not tail:
+                        return True
+                    for inv in tails[tail.bit_length()]:
+                        if not inv & tail:
+                            return True
+                    big &= keep[t]
+            elif search(rest,size,d,child,allowed,top):
+                return True
+        return False
+
+    for d in range(lower,n+1):
+        if search(full,n,d,root,flags,width):
+            return d
+
+
+def minimum(n, points):
+    sizes = list(map(len,points))
+    if not sizes:
+        return -1
+    width = max(sizes)
+    if width == n:
+        return 1
+    spread = width-min(sizes)
+    total = sum(sizes)
+    dense = total >= 9*n
+    uneven = spread >= 3
+    packed = dense and uneven and 2*width < n
+    weighted = uneven and not packed and width >= 6 and n >= 25
+    scores = [0]*n
+    price = [1]*n
+    bits = n
+    if weighted:
+        by = [[] for _ in scores]
+        for j,row in enumerate(points):
+            weight = len(row)+2
+            for i in row:
+                scores[i] += weight
+                by[i].append(j)
+    else:
+        for row in points:
+            weight = len(row)+2
+            for i in row:
+                scores[i] += weight
+    if not all(scores):
+        return -1
+    order = sorted(range(n), key=scores.__getitem__, reverse=True)
+    if weighted:
+        limit = width+2
+        for _ in range(2):
+            for i in reversed(order):
+                for j in by[i]:
+                    if sizes[j] >= limit:
+                        break
+                else:
+                    price[i] += 1
+                    bits += 1
+                    for j in by[i]:
+                        sizes[j] += 1
+    ranked = sorted(sizes,reverse=True)
+    width = ranked[0]
+    caps = [0]
+    for k in ranked:
+        caps.append(caps[-1]+k)
+        if caps[-1] >= bits:
+            break
+    lower = len(caps)-1
+    if packed:
+        return gain_cover(n,points,order,width,lower)
+    caps.extend([bits]*(n-lower))
+    floor = max(0,ranked[lower-1]-1-uneven)
+    base = [floor*d for d in range(n+1)]
+    raw = [None]*(bits+1)
+    masks = raw.copy()
+    choices = raw.copy()
+    apart = [0]*(bits+1)
+    full = (1 << bits)-1
+
+    # Live groups occupy the high bits during construction.
+    mark = [0]*n
+    tag = 1 << bits
+    for row,size in zip(points,sizes):
+        extra = size-floor
+        if extra == 1:
+            for i in row:
+                mark[i] |= tag
+            tag <<= 1
+        elif extra == 2:
+            unit = tag
+            both = 3*tag
+            for i in row:
+                if price[i] == 1:
+                    mark[i] |= unit
+                    unit ^= both
+                else:
+                    mark[i] |= both
+            tag <<= 2
+        elif extra > 2:
+            u = 0
+            for i in row:
+                for _ in range(price[i]):
+                    mark[i] |= tag << (u % extra)
+                    u += 1
+            tag <<= extra
+    groups = (tag >> bits)-1
+    info = [None]*n
+    prefix = p = 0
+    for i in order:
+        p += price[i]
+        end = (1 << p)-1
+        table = raw[p] = {}
+        info[i] = p,prefix,table
+        mark[i] |= end ^ prefix
+        apart[p] = prefix
+        prefix = end
+    for row in points:
+        x = 0
+        for i in row:
+            x |= mark[i]
+        inv = full ^ (x & full)
+        live = groups ^ (x >> bits)
+        for i in row:
+            p,prefix,table = info[i]
+            table[inv & prefix] = live
+            apart[p] &= inv
+
+    def build(p):
+        table = raw[p]
+        seq = sorted(table) if dense else table
+        ordered = sorted(seq,key=int.bit_count)
+        if p >= 24 and width >= 13:
+            keep = ordered
+        else:
+            keep = []
+            for a in ordered:
+                for b in keep:
+                    if a & b == b:
+                        break
+                else:
+                    keep.append(a)
+        choices[p] = keep
+        masks[p] = [(a,table[a]) for a in keep]
+        return masks[p]
+
+    def pair(left,cap):
+        p = left.bit_length()
+        probe = left & apart[p]
+        if probe & apart[probe.bit_length()]:
+            return False
+        for a in choices[p] or raw[p]:
+            rest = left & a
+            if rest.bit_count() <= cap:
+                q = rest.bit_length()
+                if not rest & apart[q]:
+                    if not rest:
+                        return True
+                    for b in raw[q]:
+                        if not rest & b:
+                            return True
+        return False
+
+    deep = total < 6*n and uneven
+
+    def search(left,d,live):
+        nonlocal witness,closest
+        p = left.bit_length()
+        if d == 3 or deep:
+            probe = left & apart[p]
+            probe &= apart[probe.bit_length()]
+            need = 2
+            while probe:
+                need += 1
+                if need > d:
+                    return False
+                probe &= apart[probe.bit_length()]
+        if not choices[p]:
+            build(p)
+        d -= 1
+        limit = base[d]
+        if d == 2:
+            if live:
+                cap = caps[2]
+                for a,b in masks[p]:
+                    rest = left & a
+                    count = rest.bit_count()
+                    if count < closest:
+                        closest = count
+                        witness = rest,live & b
+                    if count <= cap:
+                        child = live & b
+                        if count <= limit+child.bit_count():
+                            if not rest or pair(rest,width if child else floor):
+                                return True
+            else:
+                for a in choices[p]:
+                    rest = left & a
+                    count = rest.bit_count()
+                    if count < closest:
+                        closest = count
+                        witness = rest,0
+                    if count <= limit and (not rest or pair(rest,floor)):
+                        return True
+        elif live:
+            cap = caps[d]
+            for a,b in masks[p]:
+                rest = left & a
+                count = rest.bit_count()
+                if count <= cap:
+                    child = live & b
+                    if count <= limit+child.bit_count() and (not rest or search(rest,d,child)):
+                        return True
+        else:
+            for a in choices[p]:
+                rest = left & a
+                if rest.bit_count() <= limit and (not rest or search(rest,d,0)):
+                    return True
+        return False
+
+    starts = []
+    witness = None
+    expand = n >= 30 and total >= 4*n
+    for d in range(lower,n+1):
+        closest = bits+1
+        preferred = None
+        if starts:
+            starts.sort(key=lambda t: t[0])
+            preferred = starts[0][2]
+            for _,(tail,live),entry in starts[:16]:
+                if search(tail,3,live):
+                    return d
+            starts.clear()
+        elif witness and search(witness[0],3,witness[1]):
+            return d
+        closest = bits+1
+        witness = None
+        if d == 2:
+            if pair(full,width):
+                return d
+        elif expand and d >= 5:
+            pending = []
+            limit = base[d-2]
+            cap = caps[d-2]
+            for x,live in masks[bits] or build(bits):
+                if x.bit_count() <= caps[d-1]:
+                    q = x.bit_length()
+                    for i,(a,b) in enumerate(masks[q] or build(q)):
+                        rest = x & a
+                        size = rest.bit_count()
+                        if size <= cap:
+                            child = live & b
+                            k = child.bit_count()
+                            if size <= limit+k:
+                                pending.append((4*size-k,i,rest,child))
+            pending.sort()
+            if preferred:
+                pending.insert(0,pending.pop(pending.index(preferred)))
+            for entry in pending:
+                closest = bits+1
+                witness = None
+                if not entry[2] or search(entry[2],d-2,entry[3]):
+                    return d
+                if witness:
+                    starts.append((closest,witness,entry))
+        elif search(full,d,groups):
+            return d
+
+
+def main():
+    import gc
+    gc.disable()
+    source = os.getenv('MAKEFUN_INPUT_DIR','/input')
+    dest = os.getenv('MAKEFUN_OUTPUT_DIR','/output')
+    name, = os.listdir(source)
+    lookup = {str(i).encode():i for i in range(65)}
+    with open(source+'/'+name,'rb') as f:
+        data = list(map(lookup.__getitem__,f.read().split()))
+    out = []
+    pos = 1
+    for _ in range(data[0]):
+        n,m = data[pos],data[pos+1]
+        pos += 2
+        rows = []
+        for _ in range(m):
+            end = pos+data[pos]+1
+            rows.append(data[pos+1:end])
+            pos = end
+        out.append(str(minimum(n,rows)))
+    with open(dest+'/'+name[:-3]+'.out','w') as f:
+        f.write('\n'.join(out)+'\n')
+
+
+if __name__ == '__main__':
+    main()
+    os._exit(0)
