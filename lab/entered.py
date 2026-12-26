@@ -1,49 +1,151 @@
-"""Search with tests for tight and almost tight row capacities."""
+"""Minimum set cover by iterative deepening with two capacity bounds."""
 import os
-
-FORCE = 1
-CONFLICT = 0
-ONE = 0
-COST = 0
-OFFSET = 1
-EXPAND = 6
-DEPTH = 3
-REPLAY = 16
-CEILING = 1
-PIVOT = 2
-TIES = 1
-APART = 6
 
 
 def solve(n, rows):
-    return minimum(n, [[i for i in range(n) if row >> i & 1] for row in rows])
+    return minimum(n, [[i for i in range(n) if r >> i & 1] for r in rows])
+
+
+def gain_cover(n, points, order, width, lower):
+    # One unsigned field per row, with a spare bit for parallel comparisons.
+    stride = width.bit_length()+1
+    guard = 1 << (stride-1)
+    length = stride*len(points)
+    unit = ((1 << length)-1)//(2*guard-1)
+    flags = unit*guard
+    bias = [unit*(guard-k) for k in range(width+1)]
+    full = (1 << n)-1
+    bits = [0]*n
+    for p,i in enumerate(order):
+        bits[i] = 1 << p
+    ranked = []
+    for row in points:
+        mask = 0
+        for i in row:
+            mask |= bits[i]
+        ranked.append((len(row),mask,row))
+    inc = [0]*(n+1)
+    remove = [0]*(length+1)
+    keep = remove.copy()
+    tails = [[] for _ in inc]
+    bit = 1
+    for _,mask,row in sorted(ranked):
+        inv = full ^ mask
+        j = bit.bit_length()+stride-1
+        remove[j] = inv
+        keep[j] = flags ^ (guard*bit)
+        for i in row:
+            p = bits[i].bit_length()
+            inc[p] |= bit
+            tails[p].append(inv)
+        bit <<= stride
+    through = [x*guard for x in inc]
+    losses = {}
+
+    def search(left,size,d,gain,allowed,top):
+        # Descend through gain levels until the top d slots are filled.
+        slack = d*top-size
+        level = top
+        marks = (gain+bias[level]) & allowed
+        while (count := marks.bit_count()) < d:
+            slack -= d-count
+            if slack < 0:
+                return False
+            level -= 1
+            if not count:
+                top = level
+            if not level:
+                break
+            marks = (gain+bias[level]) & allowed
+        if level-slack > 1:
+            allowed = marks if not slack else (gain+bias[level-slack]) & allowed
+        options = through[left.bit_length()] & allowed
+        big = (gain+bias[(size+d-1)//d]) & allowed
+        if big.bit_count() < options.bit_count():
+            options = big
+        d -= 1
+        while options:
+            j = options.bit_length()
+            options &= keep[j]
+            allowed &= keep[j]
+            rest = left & remove[j]
+            if not rest:
+                return True
+            x = left ^ rest
+            loss = losses.get(x)
+            if loss is None:
+                y = x
+                loss = 0
+                while y:
+                    p = y.bit_length()
+                    loss += inc[p]
+                    y ^= 1 << (p-1)
+                losses[x] = loss
+            child = gain-loss
+            count = rest.bit_count()
+            if d == 2:
+                big = (child+bias[(count+1)>>1]) & allowed
+                while big:
+                    t = big.bit_length()
+                    tail = rest & remove[t]
+                    if not tail:
+                        return True
+                    for inv in tails[tail.bit_length()]:
+                        if not inv & tail:
+                            return True
+                    big &= keep[t]
+            elif search(rest,count,d,child,allowed,top):
+                return True
+        return False
+
+    root = sum(inc)
+    for d in range(lower,n+1):
+        if search(full,n,d,root,flags,width):
+            return d
 
 
 def minimum(n, points):
-    scores = [0]*n
-    for row in points:
-        weight = len(row)+PIVOT
-        for i in row:
-            scores[i] += weight
-    if not all(scores):
-        return -1
     sizes = list(map(len,points))
+    if not sizes:
+        return -1
     width = max(sizes)
     if width == n:
         return 1
-    order = sorted(range(n), key=scores.__getitem__, reverse=True)
-    total = sum(sizes)
-    dense = total >= 9*n
     spread = width-min(sizes)
+    total = sum(sizes)
+    uneven = spread >= 3
+    packed = uneven and total >= 9*n
+    weighted = uneven and not packed and width >= 6 and n >= 25
+    scores = [0]*n
     bits = n
-    price = [1]*n
-    weighted = width >= 6 and (spread >= 5 or spread >= 3 and total <= 9*n)
-    if weighted:
-        by = [[] for _ in order]
-        for j,row in enumerate(points):
+    mark = [0]*n
+
+    # For equal lengths, group incidence gives the pivot order for free.
+    if not spread:
+        tag = 1 << n
+        for row in points:
             for i in row:
+                mark[i] |= tag
+            tag <<= 1
+        scores = list(map(int.bit_count,mark))
+    elif weighted:
+        by = [[] for _ in scores]
+        for j,row in enumerate(points):
+            cost = len(row)+2
+            for i in row:
+                scores[i] += cost
                 by[i].append(j)
-        limit = width+CEILING
+    else:
+        for row in points:
+            cost = len(row)+2
+            for i in row:
+                scores[i] += cost
+    if not all(scores):
+        return -1
+    order = sorted(range(n),key=scores.__getitem__,reverse=True)
+    price = [1]*n
+    if weighted:
+        limit = width+2
         for _ in range(2):
             for i in reversed(order):
                 for j in by[i]:
@@ -62,69 +164,73 @@ def minimum(n, points):
         if caps[-1] >= bits:
             break
     lower = len(caps)-1
+    if packed and lower >= 3:
+        return gain_cover(n,points,order,width,lower)
     caps.extend([bits]*(n-lower))
-    floor = max(0,ranked[lower-1]-OFFSET-(dense and spread >= 3))
+    floor = max(0,ranked[lower-1]-1-uneven)
     base = [floor*d for d in range(n+1)]
-    raw = [None]*(bits+1)
-    apart = [0]*(bits+1)
-    info = [None]*n
-    masks = raw.copy()
-    choices = raw.copy()
-    full = (1 << bits)-1
-    hit = [0]*n
-    tag = 1 << bits
-    for row,size in zip(points,sizes):
-        excess = size-floor
-        if excess > 0:
-            if excess == 1:
+
+    # High bits mark groups. The low bits hold blocks of point weight.
+    if spread:
+        tag = 1 << bits
+        for row,size in zip(points,sizes):
+            extra = size-floor
+            if extra == 1:
                 for i in row:
-                    hit[i] |= tag
-            elif excess == 2:
+                    mark[i] |= tag
+                tag <<= 1
+            elif extra == 2:
                 unit = tag
+                both = 3*tag
                 for i in row:
                     if price[i] == 1:
-                        hit[i] |= unit
-                        unit ^= tag*3
+                        mark[i] |= unit
+                        unit ^= both
                     else:
-                        hit[i] |= tag*3
-            else:
+                        mark[i] |= both
+                tag <<= 2
+            elif extra > 2:
                 u = 0
                 for i in row:
                     for _ in range(price[i]):
-                        hit[i] |= tag << (u % excess)
+                        mark[i] |= tag << (u % extra)
                         u += 1
-            tag <<= excess
+                tag <<= extra
     groups = (tag >> bits)-1
+    raw = [None]*(bits+1)
+    masks = raw.copy()
+    choices = raw.copy()
+    apart = [0]*(bits+1)
+    info = [None]*n
     prefix = p = 0
     for i in order:
         p += price[i]
         end = (1 << p)-1
         table = raw[p] = {}
         info[i] = p,prefix,table
-        hit[i] |= end ^ prefix
+        mark[i] |= end ^ prefix
         apart[p] = prefix
         prefix = end
-    owners = [None]
-    for row,size in zip(points,sizes):
+    full = prefix
+    for row in points:
         x = 0
         for i in row:
-            x |= hit[i]
+            x |= mark[i]
         inv = full ^ (x & full)
         live = groups ^ (x >> bits)
-        if FORCE and size > floor:
-            j = len(owners)-1
-            own = ((1 << (size-floor))-1) << j
-            owners.extend([(inv,live,groups ^ own)]*(size-floor))
         for i in row:
             p,prefix,table = info[i]
             table[inv & prefix] = live
             apart[p] &= inv
 
+    dense = not uneven and total >= 6*n
+    cutoff = (24 if width >= 13 else bits+1) if uneven else 16
+
     def build(p):
         table = raw[p]
         seq = sorted(table) if dense else table
         ordered = sorted(seq,key=int.bit_count)
-        if p >= 24 and width >= 13:
+        if p >= cutoff:
             keep = ordered
         else:
             keep = []
@@ -155,60 +261,10 @@ def minimum(n, points):
                             return True
         return False
 
-    def conflict(left, live):
-        # Greedy matching of pairs sharing a still uncovered point.
-        budget = 1
-        while live:
-            a,_,other = owners[live.bit_length()]
-            live &= other
-            tail = live
-            common = left ^ (left & a)
-            while tail:
-                b,_,second = owners[tail.bit_length()]
-                if common & b != common:
-                    if not budget:
-                        return True
-                    budget -= 1
-                    live &= second
-                    break
-                tail &= second
-        return False
-
-    def tight(left,d,live,slack):
-        while live:
-            a,b,other = owners[live.bit_length()]
-            if slack and (live & other).bit_count()+1 == live.bit_count():
-                if tight(left,d,live & other,0):
-                    return True
-            left &= a
-            if not left:
-                return True
-            d -= 1
-            live &= b
-            slack = base[d]+live.bit_count()-left.bit_count()
-            if d == 0 or slack < 0:
-                return False
-        if d == 1:
-            for a in raw[left.bit_length()]:
-                if not left & a:
-                    return True
-            return False
-        if d == 2:
-            return pair(left,floor)
-        return search(left,d,0)
-
-    deep = total < APART*n and spread >= 3
+    deep = uneven and total < 6*n
 
     def search(left,d,live):
         nonlocal witness,closest
-        if FORCE and live and d >= DEPTH:
-            slack = base[d]+live.bit_count()-left.bit_count()
-            if slack < 0:
-                return False
-            if slack == 1 and CONFLICT and live.bit_count() >= 4 and conflict(left,live):
-                return False
-            if slack <= ONE:
-                return tight(left,d,live,slack)
         p = left.bit_length()
         if d == 3 or deep:
             probe = left & apart[p]
@@ -262,15 +318,17 @@ def minimum(n, points):
                     return True
         return False
 
-    witness = None
     starts = []
-    expand = n >= 30 and total >= EXPAND*n
+    witness = None
+    expand = n >= 30 and total >= 4*n
+    threshold = 0 if uneven else (9 if spread else 6)
     for d in range(lower,n+1):
+        # Replay valid prefixes with one extra row before the complete trial.
         preferred = None
         if starts:
             starts.sort(key=lambda t: t[0])
             preferred = starts[0][2]
-            for _,(tail,live),entry in starts[:REPLAY]:
+            for _,(tail,live),entry in starts[:16]:
                 if search(tail,3,live):
                     return d
             starts.clear()
@@ -283,19 +341,21 @@ def minimum(n, points):
                 return d
         elif expand and d >= 5:
             pending = []
+            limit = base[d-2]
+            cap = caps[d-2]
             for x,live in masks[bits] or build(bits):
                 if x.bit_count() <= caps[d-1]:
                     q = x.bit_length()
                     for i,(a,b) in enumerate(masks[q] or build(q)):
                         rest = x & a
                         size = rest.bit_count()
-                        if size <= caps[d-2]:
+                        if size <= cap:
                             child = live & b
                             k = child.bit_count()
-                            if size <= base[d-2]+k:
-                                score = 24*size-8*k+rest.bit_length() if COST else 4*size-k
-                                pending.append((score,i*TIES,rest,child))
-            pending.sort()
+                            if size <= limit+k:
+                                pending.append((4*size-k,i,rest,child))
+            if d*width-bits >= threshold:
+                pending.sort()
             if preferred:
                 pending.insert(0,pending.pop(pending.index(preferred)))
             for entry in pending:

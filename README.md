@@ -5,154 +5,156 @@
 
 ## Method
 
-Run `python3.13 -P -s main.py`. The entry reads the sole `<id>.in` in
-`/input` and writes one decimal minimum per instance to `/output/<id>.out`.
-Set `MAKEFUN_INPUT_DIR` and `MAKEFUN_OUTPUT_DIR` to override the directories.
-The entry needs only `main.py`. It splits the input once, looks up integers
-from 0 to 64, disables cyclic collection for the batch and closes the
-output before exiting.
+Run `python3.13 -P -s main.py`. The entry reads the sole `<id>.in`
+under `/input` and writes the minimum number of subsets for each instance
+to `/output/<id>.out`. The directory overrides are `MAKEFUN_INPUT_DIR`
+and `MAKEFUN_OUTPUT_DIR`. Only `main.py` is needed. It splits the file
+once, looks up integers from 0 through 64, disables cyclic collection
+for this bounded batch and closes the output before immediate exit.
 
-Call a subset a row. Put the rarest points at the high end of a mask.
-The ranking score is the sum of row length plus two over incident rows.
-For equal lengths the population of the group mask gives the same order.
-The bit length of the uncovered mask selects the pivot in constant time
-at these input sizes.
+Call each subset a row. Let n be the number of points, S the sum of
+row lengths and R the difference between longest and shortest rows.
+Score each point by the sum of length plus two over its incident rows.
+A low score puts a point at the high end of a bit mask. The highest
+remaining point serves as pivot. On equal lengths, counting incident
+group marks gives exactly the same ordering.
 
-Let n be the number of points, S the sum of row lengths and R the
-difference between longest and shortest rows. Try increasing row budgets
-from the first one whose largest rows have enough total capacity.
+All instances use the same search. Start with unit weights. If n is
+at least 25, the longest row has at least six points and R is at least
+three, visit the points twice in increasing score order, using reverse
+point order on ties. Increase a point's weight by one whenever every
+incident row stays within the original maximum length plus two. Each
+point occupies one to three adjacent bits, removed as a block.
 
-* For R at least 3, S at least 9n and first budget at least 3, track
-  every row's current gain in a separate field of one integer. Branch
-  on a pivot or on the shorter list of rows with at least average
-  required gain.
-* For R at least 3, S below 9n, n at least 25 and longest length at
-  least 6, give every point weight one, then make two passes in rarest
-  first order. Increase a weight if every incident row stays within
-  the original longest length plus two. Recompute capacities by weight.
-* All remaining instances use unit weights. Both grouped paths share
-  one initialization and search. Point weights occupy consecutive bits.
-  A row gets one private group for each weight unit above a floor.
-  The floor is the last row capacity in the first budget minus one,
-  or minus two for R at least 3, clamped at zero.
+Sort the row weights from largest to smallest. The first budget L
+is the number of leading weights needed to reach total point weight.
+Choose a floor F equal to the L-th weight minus one, or minus two for
+R at least three, clamped at zero. A row of weight s above F owns
+s−F private groups of weight units. A group's bit stays live until
+one of its points is covered. During construction these bits sit
+above the point bits. One OR per incidence builds both parts of the
+row. Lists at different pivots share the same pair of masks for a row.
 
-During setup the group marks sit above the point bits. A single OR per
-incidence builds both parts of a row. Search keeps uncovered points and
-live groups separately so both populations are cheap. At a pivot, build
-a list of distinct projected choices on demand. Skip quadratic dominance
-checks at high positions on regular systems and on very wide rows.
+Try budgets L, L+1 and so on. Build projected pivot choices on first
+use. From position 16, rows of different lengths use the raw list if
+R is at most two or the weighted maximum is at least 13. Uniform rows
+retain their sorted order. Below the cutoff remove dominated projections.
+Always use raw lists for the last pair.
 
-On larger systems (n at least 30 and S at least 4n), expand the first two
-choices together for budgets of five or more. Rank starts by four times
-remaining weight minus live group count, ascending. On uniform and nearly
-uniform systems keep traversal order when budget times maximum weight
-minus total weight is below 6 and 9 respectively. Save the lightest
-two-row remainder for each failed start. Give up to 16 of those
-remainders three rows on the next trial, then try the best saved start
-first in the full search. Unexpanded trials save one remainder.
+When n is at least 30, S at least 4n and the budget at least five,
+expand the first two choices together. Order the surviving starts by
+four times remaining weight minus the live group count, smallest first.
+Keep traversal order if the budget times maximum row weight minus total
+point weight is below six on equal lengths or below nine for R of one
+or two. A failed start can supply a promising remainder for the next
+budget, including when an owner was forced immediately before failure.
 
-## Why the answer is exact
+## Why it is exact
 
-**Budgets.** A missing point gives −1. A universal row gives 1.
-Otherwise one incident row per point suffices. All weights are positive
-and covering a point covers its entire block. No d rows cover more
-weight than the sum of the d largest row weights. This proves the
-initial lower bound and all subsequent capacity cuts. The first
-successful budget is optimal.
+**Budgets and pivots.** A universal row gives 1, and a missing point
+gives −1. Otherwise one row per point suffices. All weights are positive.
+No d rows can cover more weight than the sum of the d largest row
+weights. This proves both the initial lower bound and the capacity
+tests deeper in the tree. Every completion contains a row through
+the pivot. All higher bits have already been covered, so projecting
+to the pivot and lower positions preserves the effect of a choice.
+An equal projection has the same effect on live groups too, since
+groups touching already covered points are dead. A projected superset
+can replace a subset. Keeping unreduced lists also preserves completeness.
 
-**Choices and replay.** Every completion contains a row through the
-pivot. Higher bits have already been covered. Rows with equal projections
-remove exactly the same remaining points. A superset can replace a
-subset without increasing cost. Omitting this reduction merely keeps
-more choices. A chain built by intersecting the masks of points sharing
-no row with each successive pivot needs one distinct row per point.
-For two rows the solver tries a pivot row and checks whether one row
-contains its remainder. Each saved prefix was reached by real choices
-and leaves exactly two budget slots. Replaying it with three slots
-costs at most the new budget. A failed replay never removes any start.
-All ordering and routing decisions preserve a complete search.
+**Group capacity.** Deal the units of a row cyclically among its groups.
+For two groups the solver alternates singletons and assigns a heavier
+point to both. A third unit can be assigned to either group. Every
+dead group accounts for a distinct lost unit of its owner. This remains
+true when one point kills multiple groups. A row therefore gains at
+most F plus its live group count. Summing over at most d distinct rows
+bounds their gain by dF plus the total number of live groups. With no
+groups left, dF alone suffices.
 
-**Groups.** For row weight w and floor F, partition its units into
-max(0,w−F) private groups when w exceeds F. With two groups, assign
-one unit of each heavier point to each group, alternate singletons
-and assign any third unit to either group. Larger partitions use
-round-robin assignment. A group dies when any of its points is covered.
-Each dead group accounts for a distinct lost unit in its owner, even
-if one point kills several groups. Thus residual gain is at most F
-plus that row's live groups. Summing over at most d distinct rows
-gives the bound dF plus all live groups. When no group survives the
-solver can use F alone. The masks at equal projections agree on live
-groups since any differences touch only already covered points.
+**Forced choices.** At equality every live owner is compulsory. Omitting
+one loses its contribution to the upper bound, leaving too little
+capacity. The entry applies this when the maximum row weight is F+1.
+Here each owner has exactly one group and all point weights are one.
+The owner table follows the same row order as the group bits. Taking
+the highest live owner removes its points and all groups they touch
+and spends one slot. The new slack cannot increase, since the row
+gains at most F+1 and kills at least its own group. Each remaining
+step is either forced at equality or rejected by the bound. At two
+slots the exact pair routine takes over.
 
-**Packed gains.** Each field has a guard bit above a payload large
-enough for the longest row. Summing incidence vectors counts uncovered
-points in each row. Subtracting the incidences of just the newly covered
-points cannot borrow across fields. Adding guard minus k in every field
-sets its guard exactly for gains at least k, without overflow.
-For each level k below or equal to the gain ceiling, the top d gains
-contribute min(d, number at least k) units at that level. Subtracting
-missing units from d times the ceiling therefore computes their sum
-with zero padding. If the sum exceeds the requirement by s and the
-d-th gain is t, a row below t−s cannot enter a feasible completion.
-Gains only decrease as the search descends.
+**Incompatibility and pairs.** Intersecting the masks of lower points
+that share no row with each previously chosen point constructs a
+pairwise incompatible set. Each point in that set needs a separate
+row. With two slots, try each pivot row and test whether a row through
+the next pivot contains the remainder. A zero remainder succeeds.
+These tests also work on blocks because every incidence covers
+the entire block.
 
-Every completion contains a pivot row and some row gaining at least
-the remaining size divided by d, rounded up. Either list suffices.
-Excluding already tried siblings assigns each solution to its first
-chosen candidate. With two slots, try every eligible half-sized or
-larger gain and check containment of the tail. The last containment
-test may use any original row. It still certifies a cover in budget.
+**Replay.** The lightest remainder seen with two slots left belongs
+to a real prefix, even if the next capacity test fails. At budget
+d+1 that prefix has three slots. Up to 16 such states are tried,
+or one on unexpanded trials. A success certifies a cover in budget.
+A failure discards no choice from the full trial. The saved two-row
+start remains eligible when the budget increases because both capacity
+bounds are monotone in the number of slots. Moving it to the front
+only changes order. The first successful budget is the optimum.
 
-**Experimental bounds.** In `lab/stages.py` and `lab/bounds.py`,
-equality in the group bound forces every live owner. Omitting one
-loses at least one unit of capacity. Taking an owner removes its points
-and all touched groups, consumes one slot and permits the same argument
-again. With slack one, either include a chosen owner or omit it. Omission
-is possible only for an owner with one live group. Removing that group
-makes the bound tight for solutions omitting the owner. Allowing an
-extra row choice in the final containment search is safe because every
-success still covers the remainder within budget.
+**Other tested variants.** The small solver caches a failed budget
+for a remainder. Any smaller budget also fails on that remainder.
+For a second capacity level with maximum weight W, a cover of remaining
+weight w requires at least w−d(W−1) rows of full gain W when this is
+positive. All private groups of such a row must be live. Aligning its
+group bits and intersecting them counts these rows. With one group
+per maximum row and w=dW, one full-gain row must go through the pivot.
 
-Two owners sharing a **still uncovered** point lose at least one unit
-between them, whether either is omitted or both are taken. Summing
-this loss over owner-disjoint pairs is valid by bounding the union
-of each pair separately. Two such pairs exclude a slack-one completion.
-In `lab/saturated.py`, when d slots must each gain the maximum width,
-only full-width rows disjoint from covered points can participate.
-For rows with one group each, those are exactly the live owners.
-Intersecting them with the pivot incidence is exhaustive. These
-experimental shortcuts are excluded from the final entry on timing.
+The earlier packed search stores a gain and one spare comparison bit
+per row. Subtracting incidences of newly covered points cannot borrow
+across fields. Adding the guard minus a threshold sets the guard exactly
+for gains meeting that threshold. Summing the smaller of d and the count
+at each positive threshold gives the sum of the d largest gains, with
+zero padding. If the d-th gain is t and that sum exceeds w by s,
+a gain below t−s cannot participate. Every cover needs both a pivot
+row and some row gaining at least the rounded-up average w/d. Either
+list is exhaustive, and trying each solution under its first eligible
+sibling permits removing previously tried siblings. The last test
+checks actual containment.
 
 ## Local CPU
 
-Net milliseconds per batch on the supplied Python 3.13.18, December 26,
-2026. Values are means with approximate 95% half-widths. Savings use
-paired observations. The reference here is the frozen fourth revision.
+Net milliseconds per file on the supplied Python 3.13.18, December 26,
+2026. The baseline is the entered revision `209cede`, saved verbatim in
+`lab/entered.py`. Values show means and approximate 95% half-widths.
+Positive savings favor the new entry.
 
-| Data | Pairs per file | Fourth | Entry | Saved |
+| Data | Pairs per file | Entered | New | Saved |
 | --- | ---: | ---: | ---: | ---: |
-| Practice | 320 | 29.086 ± 0.339 | 25.872 ± 0.295 | 3.214 ± 0.355 |
-| Large | 320 | 25.574 ± 0.127 | 24.053 ± 0.169 | 1.522 ± 0.152 |
-| Mixed, 12 files | 320 | 31.690 ± 2.240 | 29.714 ± 2.273 | 1.976 ± 1.059 |
-| Reserve, 240 files | 56 | 30.810 ± 0.552 | 28.033 ± 0.511 | 2.777 ± 0.252 |
-| Hard, 6 files | 40 | 43.384 ± 4.791 | 39.288 ± 4.031 | 4.096 ± 2.033 |
-| Generated with 12 edge cases | 128 | 35.955 ± 0.302 | 28.598 ± 0.225 | 7.357 ± 0.235 |
-| Public edge example | 128 | 11.576 ± 0.217 | 12.559 ± 0.166 | −0.983 ± 0.267 |
+| Practice | 400 | 26.526 ± 0.733 | 23.046 ± 0.913 | 3.480 ± 1.161 |
+| Large | 400 | 25.355 ± 0.369 | 23.878 ± 0.333 | 1.477 ± 0.339 |
+| Public edges | 400 | 12.955 ± 0.602 | 11.139 ± 0.431 | 1.815 ± 0.759 |
+| Mixed, 12 files | 240 | 29.076 ± 2.180 | 28.416 ± 2.509 | 0.660 ± 1.174 |
+| Reserve, 240 files | 40 | 28.250 ± 0.517 | 27.763 ± 0.576 | 0.487 ± 0.215 |
+| Hard, 6 files | 48 | 38.857 ± 4.108 | 38.659 ± 5.742 | 0.198 ± 2.879 |
+| Generated with 12 edges | 128 | 28.642 ± 0.210 | 28.649 ± 0.290 | −0.008 ± 0.235 |
 
-The benchmark pins fresh processes to one CPU, alternates versions
-and subtracts the user plus system CPU of an adjacent empty program.
-For multiple files the interval uses file means. For a single file
-it uses repeated runs. The slowest entry run in these comparisons
-took 89.03 ms wall time. The 22 and 21 ms targets remain open.
-Local batches approximate the makers and sizing. Hidden files,
-official times, ranking and worst-case runtime are unknown. See
-[NOTES.md](NOTES.md) for the experiments and limitations.
+Each pair alternates order on one CPU. The driver uses user plus system
+CPU from `wait4` and subtracts an adjacent empty program. Intervals
+use repeated runs for a single file and equally weighted file means
+otherwise. Savings use paired differences. All three public target
+means were reached. The mixed and hard intervals allow either direction.
+The largest observed wall time of this entry in the table was 107.16 ms.
+There is no general runtime guarantee for an exponential search.
+
+Removing the packed branch reduced startup cost, while some dense shapes
+became slower inside the solver. See [NOTES.md](NOTES.md) for both
+measurements. Timing varies with host load. The local maker distributions
+and reference work limits approximate the contest. Hidden tests,
+official CPU and rank remain unknown.
 
 ## Reproduce
 
-Set `PY` to the interpreter executable and `KIT` to the kit directory.
-Run sequentially from the repository root. In a fresh workspace copy
-only the examples. The public runner uses `MAKEFUN_OUTPUT_DIR` or `out/`.
+Set `PY` to the Python executable and `KIT` to the official kit directory.
+Run sequentially from the repository root. Only copy the examples.
+The public runner writes into `MAKEFUN_OUTPUT_DIR` or `out/`.
 
 ```sh
 mkdir -p tests/examples .work
@@ -170,21 +172,22 @@ cp "$KIT"/examples/input/*.in "$KIT"/examples/reference/*.out tests/examples/
 "$PY" -P -s tests/generate.py reserve 1704030 240
 "$PY" -P -s tests/files.py --all public verify tune hard edge holdout unseen training blind reserve
 "$PY" -P -s tests/permute.py reserve main.py lab/*.py
-"$PY" -P -s tests/coverage.py verify hard training reserve
-"$PY" -P -s tests/bench.py lab/fourth.py main.py -r 320
-"$PY" -P -s tests/bench.py lab/fourth.py main.py -d reserve -r 56 --mixed-only
-"$PY" -P -s tests/bench.py lab/fourth.py main.py -d hard -r 40 --mixed-only
-"$PY" -P -s tests/bench.py lab/fourth.py main.py -d edge -r 128 --mixed-only
-"$PY" -P -s tests/ablate.py 128 0 main.py
+"$PY" -P -s tests/coverage.py tests/examples/p1-practice.in tests/examples/p2-large.in verify hard training reserve
+"$PY" -P -s tests/paired.py process 400 all lab/entered.py main.py
+"$PY" -P -s tests/bench.py lab/entered.py main.py -d tune --mixed-only -r 240
+"$PY" -P -s tests/bench.py lab/entered.py main.py -d reserve --mixed-only -r 40
+"$PY" -P -s tests/bench.py lab/entered.py main.py -d hard --mixed-only -r 48
+"$PY" -P -s tests/bench.py lab/entered.py main.py -d edge --mixed-only -r 128
 ```
 
-All eight retained programs passed 65,812 exhaustive families through
-four points, 100,000 random small cases, 3,150 independently checked
-generated cases and 12 edge cases. The small oracle uses dynamic
-programming over unions. Each version matched all 589 files byte for
-byte (33,776 answers including the 3,150 generated cases). Each also
-passed 13,712 relabeled and shuffled cases and another 13,712 padded
-to 64 rows by adding redundant subsets. These checks overlap.
+All 11 retained programs agreed on 65,812 exhaustive families through
+four points, 100,000 random small cases, 3,150 generated instances across
+all seven makers and 12 edge cases. A union dynamic program checks small
+cases. An independent search using the original point order checks the
+generated answers. Each program matched 589 files byte for byte, including
+the generated suite, with 33,776 answers per program. Each passed another
+13,712 relabeled and shuffled cases and 13,712 padded with redundant
+rows to 64. The suites overlap.
 
 ## Licence
 

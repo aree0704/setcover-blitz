@@ -1,49 +1,49 @@
-"""Minimum set cover by iterative deepening on two capacity bounds."""
+"""Exact set cover with packed gains and live group bounds."""
 import os
 
 
-def solve(n, rows):
-    return minimum(n, [[i for i in range(n) if r >> i & 1] for r in rows])
+def solve(n,rows):
+    return minimum(n,[[i for i in range(n) if r >> i & 1] for r in rows])
 
 
-def gain_cover(n, points, order, width, lower):
-    # One field per row. The top bit of each field is reserved for comparisons.
+def gain_cover(n,points,order,width,lower):
+    # One unsigned gain and one comparison bit per row.
     stride = width.bit_length()+1
-    high = 1 << (stride-1)
+    guard = 1 << (stride-1)
     length = stride*len(points)
-    ones = ((1 << length)-1)//(2*high-1)
-    flags = ones*high
-    bias = [ones*(high-k) for k in range(width+1)]
+    unit = ((1 << length)-1)//(2*guard-1)
+    flags = unit*guard
+    bias = [unit*(guard-k) for k in range(width+1)]
     full = (1 << n)-1
-    bit = [0]*n
+    bits = [0]*n
     for p,i in enumerate(order):
-        bit[i] = 1 << p
+        bits[i] = 1 << p
     ranked = []
     for row in points:
         mask = 0
         for i in row:
-            mask |= bit[i]
+            mask |= bits[i]
         ranked.append((len(row),mask,row))
     inc = [0]*(n+1)
     remove = [0]*(length+1)
     keep = remove.copy()
     tails = [[] for _ in inc]
-    unit = 1
+    bit = 1
     for _,mask,row in sorted(ranked):
         inv = full ^ mask
-        j = unit.bit_length()+stride-1
+        j = bit.bit_length()+stride-1
         remove[j] = inv
-        keep[j] = flags ^ (high*unit)
+        keep[j] = flags ^ (guard*bit)
         for i in row:
-            p = bit[i].bit_length()
-            inc[p] |= unit
+            p = bits[i].bit_length()
+            inc[p] |= bit
             tails[p].append(inv)
-        unit <<= stride
-    root = sum(inc)
-    through = [x*high for x in inc]
+        bit <<= stride
+    through = [x*guard for x in inc]
     losses = {}
 
     def search(left,size,d,gain,allowed,top):
+        # Add shortages from successive gain levels until d rows qualify.
         slack = d*top-size
         level = top
         marks = (gain+bias[level]) & allowed
@@ -82,9 +82,9 @@ def gain_cover(n, points, order, width, lower):
                     y ^= 1 << (p-1)
                 losses[x] = loss
             child = gain-loss
-            size = rest.bit_count()
+            count = rest.bit_count()
             if d == 2:
-                big = (child+bias[(size+1)>>1]) & allowed
+                big = (child+bias[(count+1)>>1]) & allowed
                 while big:
                     t = big.bit_length()
                     tail = rest & remove[t]
@@ -94,16 +94,17 @@ def gain_cover(n, points, order, width, lower):
                         if not inv & tail:
                             return True
                     big &= keep[t]
-            elif search(rest,size,d,child,allowed,top):
+            elif search(rest,count,d,child,allowed,top):
                 return True
         return False
 
+    root = sum(inc)
     for d in range(lower,n+1):
         if search(full,n,d,root,flags,width):
             return d
 
 
-def minimum(n, points):
+def minimum(n,points):
     sizes = list(map(len,points))
     if not sizes:
         return -1
@@ -112,28 +113,35 @@ def minimum(n, points):
         return 1
     spread = width-min(sizes)
     total = sum(sizes)
-    dense = total >= 9*n
     uneven = spread >= 3
-    packed = dense and uneven and 2*width < n
+    packed = uneven and total >= 9*n
     weighted = uneven and not packed and width >= 6 and n >= 25
     scores = [0]*n
-    price = [1]*n
-    bits = n
-    if weighted:
+    mark = [0]*n
+    if not spread:
+        tag = 1 << n
+        for row in points:
+            for i in row:
+                mark[i] |= tag
+            tag <<= 1
+        scores = list(map(int.bit_count,mark))
+    elif weighted:
         by = [[] for _ in scores]
         for j,row in enumerate(points):
-            weight = len(row)+2
+            cost = len(row)+2
             for i in row:
-                scores[i] += weight
+                scores[i] += cost
                 by[i].append(j)
     else:
         for row in points:
-            weight = len(row)+2
+            cost = len(row)+2
             for i in row:
-                scores[i] += weight
+                scores[i] += cost
     if not all(scores):
         return -1
-    order = sorted(range(n), key=scores.__getitem__, reverse=True)
+    order = sorted(range(n),key=scores.__getitem__,reverse=True)
+    bits = n
+    price = [1]*n
     if weighted:
         limit = width+2
         for _ in range(2):
@@ -154,44 +162,43 @@ def minimum(n, points):
         if caps[-1] >= bits:
             break
     lower = len(caps)-1
-    if packed:
+    if packed and lower >= 3:
         return gain_cover(n,points,order,width,lower)
     caps.extend([bits]*(n-lower))
     floor = max(0,ranked[lower-1]-1-uneven)
     base = [floor*d for d in range(n+1)]
+
+    # Extra capacity belongs to private groups of weight units.
+    if spread:
+        tag = 1 << bits
+        for row,size in zip(points,sizes):
+            extra = size-floor
+            if extra == 1:
+                for i in row:
+                    mark[i] |= tag
+                tag <<= 1
+            elif extra == 2:
+                unit = tag
+                both = 3*tag
+                for i in row:
+                    if price[i] == 1:
+                        mark[i] |= unit
+                        unit ^= both
+                    else:
+                        mark[i] |= both
+                tag <<= 2
+            elif extra > 2:
+                u = 0
+                for i in row:
+                    for _ in range(price[i]):
+                        mark[i] |= tag << (u%extra)
+                        u += 1
+                tag <<= extra
+    groups = (tag >> bits)-1
     raw = [None]*(bits+1)
     masks = raw.copy()
     choices = raw.copy()
     apart = [0]*(bits+1)
-    full = (1 << bits)-1
-
-    # Live groups occupy the high bits during construction.
-    mark = [0]*n
-    tag = 1 << bits
-    for row,size in zip(points,sizes):
-        extra = size-floor
-        if extra == 1:
-            for i in row:
-                mark[i] |= tag
-            tag <<= 1
-        elif extra == 2:
-            unit = tag
-            both = 3*tag
-            for i in row:
-                if price[i] == 1:
-                    mark[i] |= unit
-                    unit ^= both
-                else:
-                    mark[i] |= both
-            tag <<= 2
-        elif extra > 2:
-            u = 0
-            for i in row:
-                for _ in range(price[i]):
-                    mark[i] |= tag << (u % extra)
-                    u += 1
-            tag <<= extra
-    groups = (tag >> bits)-1
     info = [None]*n
     prefix = p = 0
     for i in order:
@@ -202,31 +209,41 @@ def minimum(n, points):
         mark[i] |= end ^ prefix
         apart[p] = prefix
         prefix = end
+    full = prefix
+    force = width == floor+1 and (width <= 6 or spread)
+    owners = [None]
     for row in points:
         x = 0
         for i in row:
             x |= mark[i]
         inv = full ^ (x & full)
         live = groups ^ (x >> bits)
+        if force and len(row) == width:
+            owners.append((inv,live))
         for i in row:
             p,prefix,table = info[i]
             table[inv & prefix] = live
             apart[p] &= inv
 
+    dense = not uneven and total >= 6*n
+    cutoff = (24 if width >= 13 else bits+1) if uneven else 16
+
     def build(p):
         table = raw[p]
-        seq = sorted(table) if dense else table
-        ordered = sorted(seq,key=int.bit_count)
-        if p >= 24 and width >= 13:
-            keep = ordered
+        if p >= cutoff and spread and not uneven:
+            keep = list(table)
         else:
-            keep = []
-            for a in ordered:
-                for b in keep:
-                    if a & b == b:
-                        break
-                else:
-                    keep.append(a)
+            ordered = sorted(sorted(table) if dense else table,key=int.bit_count)
+            if p >= cutoff:
+                keep = ordered
+            else:
+                keep = []
+                for a in ordered:
+                    for b in keep:
+                        if a & b == b:
+                            break
+                    else:
+                        keep.append(a)
         choices[p] = keep
         masks[p] = [(a,table[a]) for a in keep]
         return masks[p]
@@ -248,7 +265,25 @@ def minimum(n, points):
                             return True
         return False
 
-    deep = total < 6*n and uneven
+    def tight(left,d,live):
+        nonlocal closest,witness
+        # Every owner has one live group. A second loss breaks equality.
+        while live:
+            a,b = owners[live.bit_length()]
+            left &= a
+            live &= b
+            d -= 1
+            size = left.bit_count()
+            if d == 2:
+                if size < closest:
+                    closest = size
+                    witness = left,live
+                return size <= base[2]+live.bit_count() and (not left or pair(left,width if live else floor))
+            if size > base[d]+live.bit_count():
+                return False
+        return not left or search(left,d,0)
+
+    deep = uneven and total < 6*n
 
     def search(left,d,live):
         nonlocal witness,closest
@@ -296,8 +331,12 @@ def minimum(n, points):
                 count = rest.bit_count()
                 if count <= cap:
                     child = live & b
-                    if count <= limit+child.bit_count() and (not rest or search(rest,d,child)):
-                        return True
+                    if count <= (bound := limit+child.bit_count()):
+                        if force and count == bound and child:
+                            if tight(rest,d,child):
+                                return True
+                        elif not rest or search(rest,d,child):
+                            return True
         else:
             for a in choices[p]:
                 rest = left & a
@@ -308,11 +347,11 @@ def minimum(n, points):
     starts = []
     witness = None
     expand = n >= 30 and total >= 4*n
+    threshold = 0 if uneven else (9 if spread else 6)
     for d in range(lower,n+1):
-        closest = bits+1
         preferred = None
         if starts:
-            starts.sort(key=lambda t: t[0])
+            starts.sort(key=lambda t:t[0])
             preferred = starts[0][2]
             for _,(tail,live),entry in starts[:16]:
                 if search(tail,3,live):
@@ -340,7 +379,8 @@ def minimum(n, points):
                             k = child.bit_count()
                             if size <= limit+k:
                                 pending.append((4*size-k,i,rest,child))
-            pending.sort()
+            if d*width-bits >= threshold:
+                pending.sort()
             if preferred:
                 pending.insert(0,pending.pop(pending.index(preferred)))
             for entry in pending:

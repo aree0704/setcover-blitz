@@ -1,247 +1,227 @@
-# Revision five experiments
+# Revision six measurements
 
-## Scope and provenance
+## Provenance and protocol
 
-The working tree at takeover is preserved in `lab/fourth.py`. The earlier
-entered version is `lab/third.py`. The entrant supplied parts of the method
-in words from their own entry in a similar contest, including combined
-weights and groups, forced owners, ranked starts, fused marks and the
-short incompatibility check. I implemented and tested those descriptions
-here without reading the other entry. The earlier fit on 6,000 systems
-was reported by the entrant. The measurements below are local reruns.
+The entered program from this directory is preserved in `lab/entered.py`
+(revision `209cede` as identified by the entrant). Parts of the method
+came in words from the entrant's own entry in a similar contest. These
+include shared masks, the density-dependent price ceiling, saving
+near misses through forced picks, the lazy list policy, the start
+order and the small search. I implemented and measured those descriptions
+here without reading the other entry.
 
-I moved superseded experiments out of the tracked lab directory.
-The seven files left there preserve the two baselines, the two switchable
-experiments, the first joined solver and two follow-up experiments.
-Only the root `main.py` is needed to run the entry.
+The [README](README.md) gives the final whole-process results and proofs.
+Every timed comparison used alternating pairs on a single CPU. The host
+was shared. In an early 64-pair practice run the empty program itself
+averaged 24.161 ms, against 10.505 ms in the final 400-pair run.
+Compare within pairs. Absolute times from different runs can drift.
+Intervals use the common benchmark helper, with the small-sample t
+multiplier through 12 observations and 2.18 thereafter. No adjustment
+was made for selecting settings after many comparisons.
 
-## Recover the fourth revision
+Development used the 72 training files and public data. The 240 reserve
+files were retained from the previous revision. They were evaluated
+after freezing this candidate and were already seen for evaluation in
+that earlier round. The 12 mixed files are the existing tune set.
+The comparisons below use original row and point order, including
+impossible and universal-row cases. The in-memory driver checks every
+answer, times solver calls including setup and disables cyclic collection
+inside timed blocks. Node counts are separate monitoring passes counting
+entries to search, pair, tight and related routines. An inlined transition
+or packed two-row loop need not generate another call.
 
-The old reserve generation log listed 240 inputs. Of 47 existing
-answer files, 34 were incomplete. I moved those aside and used
-`tests/reference.py` through `tests/files.py` for missing answers.
-The 240 batch sizes match seeds beginning at 1704030. Regenerating
-batches 0, 120 and 239 reproduced their input bytes. The fourth
-revision agreed with every reserve answer. I used reserve for the
-requested baseline comparison and for evaluation after fixing the
-new solver. No selector or fitted score was trained on reserve.
+## Rebuild and isolate the changes
 
-Whole-process net CPU in ms, with paired differences and approximate
-95% half-widths. Early and late runs saw different CPU speeds. Compare
-versions within a row.
+Each line is paired with its predecessor in `lab/frame.py`, starting
+from the entered file. Training has 12 rounds per file, public files
+80 each. Deltas are new minus previous in ms. The initial move to a
+single frame also replaces the packed path, changes the pair lists and
+makes projection lazy. Its number includes all those costs. The
+separate packed test below isolates the dense cases.
 
-| Batch | Pairs per file | Third | Fourth | Fourth minus third |
+| Step | Training delta | New training calls | Practice delta | Large delta | Edges delta |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Single frame, previous weighting policy | +3.108 ± 0.877 | 1,486,339 | −0.227 | +2.007 | −0.105 |
+| Include dense pricing and use +1 below 6n, +2 above | −1.063 ± 0.414 | 1,412,783 | −0.660 | −0.797 | +0.666 |
+| Force owners without keeping the failed two-row state | +1.385 ± 0.460 | 1,507,702 | +1.148 | +0.655 | +0.498 |
+| Save that state before testing its bound | −0.973 ± 0.328 | 1,419,065 | −1.343 | −0.728 | −0.898 |
+| Raw lists from position 16 on eligible systems | +0.008 ± 0.350 | 1,458,859 | +1.111 | −0.627 | −0.955 |
+| Rank starts even at small slack | −0.261 ± 0.325 | 1,427,064 | −0.928 | +3.068 | +0.319 |
+| Tiny path with failed-budget cache | −0.318 ± 0.255 | 1,431,564 | −0.329 | +0.117 | +1.094 |
+
+The last row's small-case subset alone went from 0.210 to 0.106 ms.
+The public edge file contains only five cases below 25 points and four
+requiring search. The tiny path saved 0.091 ms on this group in a
+separate 96-round public comparison. It did not explain the multi-ms
+gap. The final solver omits that extra code and uses one initialization.
+The 16-remainder replay was already present in the entered version.
+
+```sh
+set -- lab/frame.py,WEIGHT=2,FORCE=0,RAW=0,SORT=0,TINY=0 \
+       lab/frame.py,FORCE=0,RAW=0,SORT=0,TINY=0 \
+       lab/frame.py,FORCE=1,RAW=0,SORT=0,TINY=0 \
+       lab/frame.py,RAW=0,SORT=0,TINY=0 lab/frame.py,SORT=0,TINY=0 \
+       lab/frame.py,TINY=0 lab/frame.py
+"$PY" -P -s tests/controls.py "$@"
+"$PY" -P -s tests/paired.py public 80 steps lab/entered.py "$@"
+"$PY" -P -s tests/paired.py training 12 steps lab/entered.py "$@"
+```
+
+## Decisions from the paired experiments
+
+* **Forcing.** In the first frame forcing with replay still cost
+  0.145 ± 0.220 ms against no forcing over 18 training rounds. Move the
+  test to the parent, where remaining weight and capacity have already
+  been computed. In `lab/levels.py` this saved 0.743 ± 0.199 ms on
+  uniform and close rows over 16 rounds. Raw high-position lists saved
+  0.382 ± 0.158 on those shapes. Extending forcing into pair search
+  cost 0.008 ± 0.031. Keep forcing only for a maximum one unit above
+  the floor. Finish with raw pair search after recording the remainder.
+* **Pricing.** Raising the sparse ceiling from longest plus one to
+  longest plus two saved 0.041 ± 0.037 ms on sparse training cases in
+  30 rounds. Higher ceilings of three and four cost 0.381 and 0.796 ms
+  on medium and sparse cases combined in another comparison against
+  the entered solver. Keep plus two including dense cases. Skip pricing
+  below 25 points. With two groups, heavier points touch both groups
+  and singletons alternate. The strict cyclic variant in the first
+  frame also advances parity for weight three.
+* **Ordering.** On regular rows, preserving traversal order below a
+  slack of six cost 0.198 ± 0.222 ms on training in the second frame.
+  A threshold of nine cost 0.649 ± 0.375. The latter helped large by
+  2.002 ms but cost practice 2.504 ms. Those regressions concentrated
+  on uniform rows. Retain the entered thresholds of six on equal
+  lengths, nine on spread one or two, and zero otherwise. Also sort
+  equal-length pivot options at high positions. The public comparisons
+  influenced the policy.
+* **Second level.** In `lab/levels.py` align the private-group bits of
+  each maximum row at their first position, intersect the shifted
+  bitsets and count full-gain owners only when remaining weight exceeds
+  d(W−1). The extra test cost 0.101 ± 0.072 ms over 24 training rounds
+  across the five nonuniform large shapes. In `lab/light.py`, testing
+  for a full-gain pivot row at zero slack reduced training calls from
+  1,421,465 to 1,396,127 but cost 0.164 ± 0.096 ms. Checking only above
+  three slots cost 0.098 ± 0.066. Drop both.
+* **Retry cost.** `tests/retry.py` measured three-row extensions on the
+  next budget, taking the median of 11 runs per candidate. It excluded
+  dense and small shapes. Of 2,138 retry lists, 1,568 contained a
+  solution. Trying at most 1, 4, 8, 16 or 32 states solved 1,177,
+  1,488, 1,553, 1,567 or 1,568 lists. Among solvable lists with multiple
+  options, fit on 1,041 and validate on 365 from every fourth file.
+  Ranking by 16 times weight minus 17 times live count reduced cumulative
+  replay CPU from 18.045 to 16.011 ms on fitting data and 5.169 to
+  4.708 on validation. The full solver saved only 0.079 ± 0.106 ms
+  per training batch and cost 0.185 and 0.212 on practice and large.
+  Earlier successes, ordering costs and subsequent full searches also
+  matter. Keep 16 lightest remainders and their best original start.
+* **Packed fields.** A 32-round dense-only comparison gave the entered
+  packed solver a 0.805 ± 0.305 ms in-memory advantage over the first
+  frame across the training files. The hybrid in `lab/hybrid.py`
+  retained packing, and its 112-pair process test changed practice,
+  large and edges by +0.162, +0.469 and −0.716 ms. The shorter grouped
+  candidate in `lab/light.py` saved 2.435, 0.838 and 1.762 respectively
+  in 180 pairs against the same baseline, and 0.341 ± 0.473 on training
+  in 12 pairs per file. The solver-only advantage for dense rows did
+  not justify compiling the packed implementation for every file.
+  The entry drops it. Its residual cost on dense shapes appears below.
+
+The intermediate `lab/sprint.py` inlines the forced chain. Its training
+delta was −0.072 ± 0.274 ms in 18 rounds. `lab/owner.py` uses a separate
+owner routine, projected dictionaries and narrower eligibility. It saved
+0.548 ± 0.284 ms in 16 in-memory training rounds, but the paired process
+changes on practice and large were +0.040 ± 0.558 and −0.228 ± 0.532.
+The final entry uses the shorter shared lists from the light candidate,
+without the second-level check or experiment switches. The older third,
+fourth and staged versions remain for the historical comparison drivers.
+
+```sh
+"$PY" -P -s tests/paired.py training 32 dense3-4,dense5+ lab/entered.py lab/frame.py
+"$PY" -P -s tests/paired.py training 16 close,equal3-6,equal7+ \
+  lab/levels.py,SECOND=0 lab/levels.py,SECOND=0,FORCE=0 lab/levels.py,SECOND=0,RAW=2
+"$PY" -P -s tests/paired.py training 24 medium,sparse,dense3-4,dense5+,close \
+  lab/levels.py,SECOND=0 lab/levels.py
+"$PY" -P -s tests/paired.py training 12 all lab/light.py,PIVOT_TEST=0 lab/light.py lab/light.py,CHECK=3
+"$PY" -P -s tests/retry.py 11
+"$PY" -P -s tests/paired.py training 12 all lab/levels.py,SECOND=0 lab/levels.py,SECOND=0,PRICE=17
+"$PY" -P -s tests/paired.py public 104 quick lab/levels.py,SECOND=0 \
+  lab/levels.py,SECOND=0,THRESHOLD=6 lab/levels.py,SECOND=0,THRESHOLD=9
+```
+
+## Results by shape
+
+Classify small first (n below 25). Then separate equal rows by maximum
+length, then spread one or two. For larger spreads classify by S/n,
+the mean number of incidences per point. Sparse is below six, medium
+is six to below nine, dense is at least nine. Separate dense rows by
+spread. Each mean is over files containing that shape. For the process
+test, extract that shape's instances from each original training file
+in order, preserving the original point order. Run each such file in
+12 alternating pairs. This charges each shape its own fixed cost.
+The numbers cannot be summed to obtain a mixed batch time.
+
+| Shape | Files | Entered ms | New ms | New minus entered |
 | --- | ---: | ---: | ---: | ---: |
-| Practice | 40 | 31.037 ± 1.972 | 33.481 ± 2.813 | +2.444 ± 2.343 |
-| Large | 40 | 27.797 ± 0.440 | 26.325 ± 0.303 | −1.472 ± 0.468 |
-| Mixed | 40 | 36.892 ± 3.399 | 34.657 ± 2.918 | −2.235 ± 0.828 |
-| Reserve | 6 | 34.308 ± 0.737 | 32.017 ± 0.635 | −2.290 ± 0.316 |
+| Small | 72 | 2.197 | 1.641 | −0.556 ± 0.059 |
+| Equal ≤6 | 72 | 7.500 | 6.536 | −0.964 ± 0.147 |
+| Equal ≥7 | 71 | 5.831 | 5.395 | −0.436 ± 0.090 |
+| Spread 1–2 | 72 | 6.060 | 5.177 | −0.883 ± 0.200 |
+| Sparse | 72 | 4.387 | 3.975 | −0.413 ± 0.102 |
+| Medium | 72 | 5.837 | 5.302 | −0.535 ± 0.073 |
+| Dense spread 3–4 | 50 | 3.338 | 2.980 | −0.358 ± 0.216 |
+| Dense spread ≥5 | 72 | 6.185 | 6.184 | −0.001 ± 0.275 |
 
-## Isolate the five changes
+All whole-process means are at least as fast on this split. The last
+difference is unresolved. The following reserve comparison uses 10 pairs
+per file with the solver already loaded. It measures the work contributed
+by each shape inside a larger file. The slower individual shapes are a
+real tradeoff. In particular a file containing unusually many dense
+instances could regress.
 
-`tests/compare.py` retains file point order, rotates function order,
-checks answers and disables cyclic collection inside timed blocks.
-It times the nontrivial cases, including setup, without parsing, compilation
-or process overhead. Counts come from a separate monitoring pass.
-A call is an entry into recursive search or a last-pair routine, including
-specialized tight searches where present. A packed search does more
-inside a call. Calls measure work only approximately.
+| Shape | Cases | Entered calls | New calls | Entered ms | New ms | New minus entered |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Small | 1,002 | 5,417 | 6,320 | 0.200 | 0.199 | 0.000 ± 0.004 |
+| Equal ≤6 | 2,250 | 1,174,002 | 1,182,455 | 4.954 | 4.531 | −0.424 ± 0.072 |
+| Equal ≥7 | 1,030 | 669,463 | 672,134 | 3.754 | 3.870 | +0.116 ± 0.041 |
+| Spread 1–2 | 2,630 | 698,514 | 732,801 | 3.803 | 3.491 | −0.312 ± 0.086 |
+| Sparse | 2,230 | 412,851 | 413,648 | 2.326 | 2.354 | +0.028 ± 0.008 |
+| Medium | 2,135 | 877,336 | 880,349 | 3.766 | 3.813 | +0.047 ± 0.024 |
+| Dense spread 3–4 | 304 | 107,991 | 215,298 | 1.185 | 1.381 | +0.196 ± 0.106 |
+| Dense spread ≥5 | 2,131 | 227,774 | 670,973 | 4.247 | 4.747 | +0.500 ± 0.147 |
+| Overall | 13,712 | 4,173,348 | 4,773,978 | 23.870 | 23.969 | +0.099 ± 0.215 |
 
-The control is the unit-weight group implementation in `lab/stages.py`,
-with deep incompatibility testing on uneven rows and the old start order.
-Each row adds one change to its predecessor. Training uses 72 files and
-32 rounds per file. Public deltas use 180 rounds per file. Times are ms.
-The stages share data structures, so these are marginal changes within
-one implementation.
-
-| Added change | Training CPU | Training delta | Calls | Practice delta | Large delta | Decision |
-| --- | ---: | ---: | ---: | ---: | ---: | --- |
-| Control | 34.052 | — | 1,947,490 | — | — | Reference |
-| Two passes of weights plus live groups | 32.012 | −2.040 ± 0.321 | 1,675,324 | −2.120 | −2.841 | Keep for uneven systems below the packed threshold |
-| Force owners at equality | 33.305 | +1.292 ± 0.424 | 1,793,762 | +2.644 | +1.982 | Drop |
-| Rank all expanded starts by 4w−g | 32.099 | −1.206 ± 0.435 | 1,691,759 | −1.867 | +1.217 | Keep selectively |
-| Build both masks with one OR | 31.885 | −0.214 ± 0.154 | 1,691,759 | −0.157 | −0.071 | Keep |
-| Restrict incompatibility to the last three rows | 31.704 | −0.180 ± 0.205 | 1,782,318 | −0.050 | +0.020 | Retain deep checks for sparse uneven cases |
-
-The initial weighted run used the specified longest length plus one.
-Taking forced rows can skip the three-row node where a useful failed
-prefix would otherwise be saved. This is a possible explanation for
-the larger search on regular cases. It has no effect on exactness.
-The 16-prefix replay already existed in revision four. The ranking
-row measures the change of order with that replay enabled throughout.
-
-```sh
-set -- lab/stages.py,WEIGHTS=0,FORCE=0,RANK=0,FUSE=0,DEEP=1 \
-       lab/stages.py,FORCE=0,RANK=0,FUSE=0,DEEP=1 \
-       lab/stages.py,RANK=0,FUSE=0,DEEP=1 \
-       lab/stages.py,FUSE=0,DEEP=1 lab/stages.py,DEEP=1 lab/stages.py
-"$PY" -P -s tests/controls.py "$@"
-"$PY" -P -s tests/compare.py public 180 "$@"
-"$PY" -P -s tests/compare.py training 32 "$@"
-```
-
-## Choose the search by shape
-
-For this comparison all eligible systems take the same strategy in each
-column. Plain means unit weights with groups. Packed uses the old packed
-routine when the unweighted lower bound is at least three and falls
-back to the fourth revision otherwise. Both grouped controls include
-forced owners and start ranking. The weighted control tries pricing on
-every shape. Small has priority, then spread zero, spread one or two,
-then the incidence split. Sums are divided by the number of files
-containing each kind, so columns need not add to the overall mean.
-Times are ms per represented training file over 16 rounds.
-
-| Shape | Cases | Packed | Weighted | Plain | Entry policy |
-| --- | ---: | ---: | ---: | ---: | --- |
-| n below 25 | 258 | 0.183 | 0.251 | 0.202 | Unit weights, dense rule still applies |
-| Equal length up to 6 | 656 | 9.317 | 12.996 | 6.212 | Plain |
-| Equal length at least 7 | 286 | 3.948 | 7.502 | 4.340 | Plain after removing forcing and tuning setup |
-| Spread 1–2 | 710 | 5.957 | 6.899 | 4.567 | Plain |
-| Spread ≥3, S below 6n | 584 | 10.131 | 2.941 | 4.206 | Weighted if longest ≥6 |
-| Spread ≥3, 6n ≤ S < 9n | 591 | 5.850 | 4.815 | 5.605 | Weighted if longest ≥6 |
-| Spread 3–4, S ≥9n | 89 | 1.476 | 1.879 | 1.920 | Packed from budget 3 |
-| Spread ≥5, S ≥9n | 539 | 4.113 | 4.966 | 5.853 | Packed from budget 3 |
-
-The packed branch saves enough on dense uneven rows to keep its source
-in the entry. In the tuned equal-length search the long-row time fell
-to 3.733 ms in a later run. There was no paired test of that final
-branch against packing long equal rows. The table measures broad shapes,
-not a guarantee that the chosen strategy wins on every instance.
+In memory on training the overall change was +0.111 ± 0.392 ms over
+16 rounds. Compilation in a warm interpreter took 2.253 ± 0.011 ms
+for the entered version and 1.821 ± 0.011 for the new one, a paired
+saving of 0.432 ± 0.014 over 500 rounds. Fresh interpreter probes on
+the new source estimated compilation at 3.896 ± 0.099, import of os
+at −0.023 ± 0.089 (indistinguishable from zero), and normal shutdown
+at 1.202 ± 0.096. The final reserve process comparison saved
+0.487 ± 0.215 ms per file over 9,600 pairs.
 
 ```sh
-"$PY" -P -s tests/compare.py training 16 tests/gains.py \
-  lab/stages.py,WEIGHTS=2 lab/stages.py,WEIGHTS=0 lab/fourth.py lab/stages.py,FORCE=0
-```
-
-## Failure cost, conflicts and one unit of slack
-
-`tests/learn.py` collects complete two-row start lists at the feasible
-budget when replay has not already succeeded. It excludes the two dense
-classes. A quarter of the training files by index were held back within
-this fit. There were 529 fitting systems with 11,867 starts and 174
-validation systems with 3,541 starts. The grid combines remaining weight
-w, live count g, remaining bit length p and second choice index.
-Scoring all failed calls before the first success selected 24w−8g+p.
-Failed calls fell from 142,170 to 138,687 in fitting but rose from
-33,156 to 33,432 on validation. Counting failed starts selected 4w−g.
-The offline replay approximates live execution because earlier starts
-can affect which pivot tables are already built.
-
-The second implementation in `lab/bounds.py` separates a tight search
-from ordinary recursion. The three new alternatives below each change
-only the equality control. A conflict requires a common uncovered point
-and two disjoint pairs of owners. Slack-one branching tries dropping a
-single live group of a single-group owner or taking that owner. Proofs
-are in the README. These experiments used 14 rounds per training file.
-
-| Setting | CPU ms | Calls | Change from equality | Decision |
-| --- | ---: | ---: | ---: | --- |
-| No forcing | 26.591 | 1,636,906 | −1.598 | Keep |
-| Equality control | 28.189 | 1,919,706 | — | Drop |
-| Failure-cost order | 28.221 | 1,926,505 | +0.032 | Drop |
-| Conflict matching | 28.439 | 1,886,542 | +0.250 | Fewer calls, slower |
-| Slack-one branching | 28.655 | 2,198,422 | +0.465 | Drop |
-| Force only from four slots | 27.906 | 1,767,977 | −0.283 | Still slower than no forcing |
-
-```sh
-"$PY" -P -s tests/learn.py
-set -- lab/bounds.py,FORCE=0 lab/bounds.py lab/bounds.py,COST=1 \
-       lab/bounds.py,CONFLICT=1 lab/bounds.py,ONE=1 lab/bounds.py,DEPTH=4
-"$PY" -P -s tests/controls.py "$@"
-"$PY" -P -s tests/compare.py training 14 "$@"
-```
-
-## Constants, setup and compilation
-
-* In 24 rounds per training file, the lower floor and four-incidences
-  expansion threshold in the uneven branch gave 3.869 and 2.315 ms
-  on medium and sparse shapes. Changing the weight ceiling from longest
-  plus one to plus two gave 3.761 and 2.264. Plus three gave 3.800 and
-  2.339. The fourth revision took 5.129 and 2.755 in that comparison.
-* `lab/joined.py` combines both searches with those new weights. In
-  100 process pairs per file it saved 1.739 ± 0.355 ms on practice
-  and 2.075 ± 1.043 on mixed but cost 0.812 ± 0.421 on large.
-* `lab/saturated.py` uses group incidence to enumerate only full-gain
-  rows at maximum capacity. Against the join it saved 0.138 ± 0.103
-  ms on short uniform rows and cost 0.184 ± 0.048 on long uniform rows.
-  Drop the extra tables and recursive path.
-* `lab/start.py` reuses equal-length tags for pivot scoring and varies
-  dominance, start ordering and the order of projected choices.
-  Skipping dominance at bit length 16 and above saved 0.126, 0.254
-  and 0.136 ms against the join on close, short equal and long equal
-  rows in 20 rounds. Extending the same settings indiscriminately
-  raised the sparse call count from 111,753 to 163,231 in a combined
-  experiment. Keep the earlier cutoff for uneven rows.
-* Sorting regular pivot choices numerically before sorting by projected
-  size starts at S ≥6n. For start ranking, slack thresholds 6 and 9
-  traded off training and public times. The higher threshold on close
-  lengths saved about 1.63 ms on large in a 160-round screen. The
-  public results influenced the settings, so reserve is the more
-  informative generalization test.
-* Small and large grouped cases share initialization. Compiling the
-  fourth revision and final source in a warm interpreter took 2.204
-  and 2.284 ms over 500 alternating pairs, a cost of 0.081 ± 0.018.
-  Fresh interpreter probes estimated compilation at 4.311 ± 0.183,
-  importing os at 0.087 ± 0.128 and normal shutdown at 1.288 ± 0.127.
-  The output context closes before immediate exit.
-
-```sh
-"$PY" -P -s tests/parameters.py training 24 medium,sparse lab/fourth.py \
-  lab/bounds.py,FORCE=0,OFFSET=2,EXPAND=4 \
-  lab/bounds.py,FORCE=0,OFFSET=2,EXPAND=4,CEILING=2 \
-  lab/bounds.py,FORCE=0,OFFSET=2,EXPAND=4,CEILING=3
-"$PY" -P -s tests/parameters.py training 16 close,equal3-6,equal7+ \
-  lab/joined.py lab/saturated.py lab/start.py,LAZY=16
-"$PY" -P -s tests/inspect_cost.py 160 lab/fourth.py \
-  lab/start.py,LAZY=16,SWITCH=6,DENSE=6 lab/start.py,LAZY=16,SWITCH=9,DENSE=6
-"$PY" -P -s tests/compile.py lab/fourth.py main.py
+"$PY" -P -s tests/paired.py training 16 all lab/entered.py main.py
+"$PY" -P -s tests/paired.py reserve 10 all lab/entered.py main.py
+"$PY" -P -s tests/shape_files.py training 12 lab/entered.py main.py
+"$PY" -P -s tests/compile.py lab/entered.py main.py
 "$PY" -P -s tests/startup.py
 ```
 
-## Final evaluation
+## Verification and limits
 
-The README reports whole-process timings. The following table isolates
-the solver on 240 reserve files, eight rounds each, using the same shape
-definitions as above. Each delta is entry minus fourth in milliseconds.
-Intervals use file-level paired differences. The overall result includes
-all files and all nontrivial cases. A positive endpoint is still possible
-for the widest dense class. No multiple-comparison adjustment was made.
+The reserve audit verified 283,916 owner mappings, 2,842,173 reached
+states and 169,820,799 row capacity inequalities. Independently walking
+the tight chains counted 464,036 forced picks. In 104,056 cases the
+bound failed at two remaining slots, where the new code can save a
+remainder before rejection. All outputs matched the reference.
+The README lists the independent suites and overlap. Official grading,
+hidden data, board position and a global worst-case runtime remain
+unverified. The mixed mean also exceeded the earlier 28 ms target.
 
-| Shape | Cases | Fourth calls | Entry calls | Fourth ms | Entry ms | Delta |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Small | 942 | 5,298 | 5,417 | 0.220 | 0.213 | −0.007 ± 0.005 |
-| Equal up to 6 | 2,075 | 1,231,885 | 1,174,002 | 5.225 | 4.964 | −0.260 ± 0.136 |
-| Equal at least 7 | 941 | 689,279 | 669,463 | 4.042 | 3.804 | −0.238 ± 0.052 |
-| Close | 2,409 | 755,846 | 698,514 | 4.095 | 3.828 | −0.267 ± 0.093 |
-| Sparse | 2,030 | 1,033,094 | 412,851 | 2.944 | 2.360 | −0.584 ± 0.087 |
-| Medium | 1,947 | 1,984,884 | 877,336 | 5.421 | 3.764 | −1.658 ± 0.174 |
-| Dense spread 3–4 | 272 | 107,991 | 107,991 | 1.249 | 1.237 | −0.012 ± 0.011 |
-| Dense spread ≥5 | 1,969 | 227,774 | 227,774 | 4.219 | 4.204 | −0.015 ± 0.018 |
-| Overall | 12,585 | 6,036,051 | 4,173,348 | 26.993 | 23.959 | −3.034 ± 0.260 |
+## Next experiments
 
-On 72 training files, 32 rounds, the same comparison gave 26.654
-to 23.616 ms and 1,784,270 to 1,245,991 calls. On reserve the
-independent field audit examined 335,828 gain vectors with 20,867,182
-fields and 2,594,692 grouped states with 154,488,170 row inequalities.
-All passed. The full 40-instance public edge file regressed by
-0.983 ± 0.267 ms despite the improvement on the generated edge batch.
-The brief example changed by +0.014 ± 0.187 ms. The 22 and 21 ms
-targets and the earlier 28 ms mixed target remain unmet. No official
-grading, hidden tests or ranking were available. There is no universal
-runtime guarantee for this exponential search.
-
-```sh
-"$PY" -P -s tests/compare.py training 32 lab/fourth.py main.py
-"$PY" -P -s tests/compare.py reserve 8 lab/fourth.py main.py
-```
-
-## Next three experiments
-
-1. Preserve a cheap three-row replay candidate when a tight owner chain
-   bypasses that level. Compare failed and feasible budgets separately.
-2. Measure the cost of filling projected dictionaries lazily for points
-   that are only visited by the last-pair containment loop.
-3. Fit the order using actual failed CPU plus the first successful
-   subtree's CPU, with validation split by row shape and a new untouched
-   batch set. Include the cost of calculating the score.
+1. Test a smaller dense gain representation sharing the grouped row
+   masks and measure the extra compilation on each full mixed file.
+2. Measure a low-cost way to order raw, wide, equal-length choices
+   without building projected dictionaries at high pivots.
+3. Fit the replay policy against the cost of the **entire next budget**,
+   including a full search after all retries fail, on fresh training
+   and validation files.
